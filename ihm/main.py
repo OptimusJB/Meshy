@@ -67,13 +67,16 @@ class Orchestrateur:
             # ecran.untouchwin() # permet de ne pas rafraîchir l'écran principal
             touche = ecran.getch()  # récupération de la touche (bloquant pendant 50ms max)
 
-            if touche != -1:
+            while touche != -1:
                 self.do_draw = True
                 # on check si la touche est un resize
                 if touche == curses.KEY_RESIZE:
                     self.vue.resize(ecran)
                 else:
                     self.focus.input(touche)
+                ecran.timeout(1)
+                touche = ecran.getch()
+                ecran.timeout(50) # timeout de 50ms pour ne pas rester bloqué au getch()
 
             signaux = signals.traiter_signaux()
             while(signaux != []):

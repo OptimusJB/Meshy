@@ -48,8 +48,12 @@ class MeshcoreManager:
         log.log(f"{len(resultat)} appareils USB trouvés")
         return {"type":"usb", "appareils":resultat, "adresses":resultat}
 
+    # TODO mettre un return None si déjà connecté (à faire après fonction déconnexion (qui doit mettre self.meshcore = None))
     async def se_connecter_usb(self, nom_appareil):
-        self.meshcore = await MeshCore.create_serial(nom_appareil)
+        try:
+            self.meshcore = await MeshCore.create_serial(nom_appareil)
+        except Exception as e:
+            log.log(f"{e}")
         return self.meshcore
 
     async def se_connecter_ble(self, nom_appareil, pin_appareil):
@@ -123,7 +127,8 @@ class MeshcoreManager:
             log.log(f"trust {adresse}")
             bt.sendline(f"trust {adresse}")
             bt.expect(PROMPT)
-
+        except:
+            pass
         finally:
             log.log("Fermeture")
             bt.sendline(f"disconnect {adresse}")

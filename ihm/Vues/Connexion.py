@@ -97,8 +97,15 @@ class Connexion(Widget.Widget):
                 line_edit.ask_focus()
                 return True
             elif self.transposition_mode[self.selected_mode] == "usb":
-                self.changer_vue("connexion_usb")
+                # on récupère le nom
+                nom_appareil = self.selecteur.fils[self.selecteur.selected].texte
+                if not self.tentative_connexion:
+                    self.tentative_connexion = asyncio.create_task(meshcore_manager.se_connecter_usb(nom_appareil))
+                    self.tentative_connexion.add_done_callback(self.tentative_connexion_fini)
                 return True
+            else:
+                log.log("Mode invalide")
+
         return resultat
 
     def resize_custom(self, largeur, hauteur) -> tuple[int, int, int, int]:
@@ -158,8 +165,9 @@ class Connexion(Widget.Widget):
         self.tentative_connexion = None
         try:
             resultat = tache.result()
-        except FileNotFoundError:   # erreur au pif qui ne va pas trigger (TODO à changer)
-            return
+        except Exception as e:
+            resultat = None
+            log.log("erreur lors de la tentative de connexion : " + str(e))
 
         if not resultat:
             return
