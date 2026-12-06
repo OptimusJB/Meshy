@@ -10,6 +10,7 @@ from Composants.SelecteurAppareil import SelecteurAppareil
 from Modules.Label import Label
 from Composants.PinEdit import PinEdit
 from Modules.BoxContainer import BoxContainer
+from Modules.MarginContainer import MarginContainer
 
 class Connexion(Widget.Widget):
     def __init__(self):
@@ -81,6 +82,10 @@ class Connexion(Widget.Widget):
 
         if touche == ord("\n") and self.search is None:   # KEY_ENTER ne fonctionne pas
             if self.transposition_mode[self.selected_mode] == "bluetooth":
+                # on vérifie d'abord que la liste du sélecteur n'est pas vide
+                if self.selecteur.selected < 0:
+                    return True
+
                 # on demande le pin (on crée un boxcontainer avec un lineedit dedans)
                 pin = BoxContainer()
                 pin.selected = self.selecteur.fils[self.selecteur.selected].adresse
@@ -88,17 +93,25 @@ class Connexion(Widget.Widget):
                 pin.size = [20, 3]
                 pin.x, pin.y = [len(pin.selected), self.selecteur.fils[self.selecteur.selected].y + 1]
 
+                marges = MarginContainer()
+                marges.marges = [1, 1, 1, 0] # pour ne pas empiéter sur le contour du BoxContainer
+                marges.size = [100.0, 100.0]
+                pin.add_child(marges)
+
                 line_edit = PinEdit()
                 line_edit.prefixe = "Pin : "
-                line_edit.size = [100.0, 1]
-                line_edit.x, line_edit.y = 1, 1
-                pin.add_child(line_edit)
+                line_edit.x, line_edit.y = 0, 0
+                marges.add_child(line_edit)
                 self.add_child(pin)
                 line_edit.ask_focus()
                 return True
             elif self.transposition_mode[self.selected_mode] == "usb":
+                # on vérifie d'abord que la liste du sélecteur n'est pas vide
+                if self.selecteur.selected < 0:
+                    return True
+
                 # on récupère le nom
-                nom_appareil = self.selecteur.fils[self.selecteur.selected].texte
+                nom_appareil = self.selecteur.fils[self.selecteur.selected].get_texte()
                 if not self.tentative_connexion:
                     self.tentative_connexion = asyncio.create_task(meshcore_manager.se_connecter_usb(nom_appareil))
                     self.tentative_connexion.add_done_callback(self.tentative_connexion_fini)
@@ -143,8 +156,8 @@ class Connexion(Widget.Widget):
             if appareil is None:
                 continue
             label = Label()
-            label.texte = appareil
-            label.size = [self.selecteur.get_dimensions()[0], 1]
+            label.set_texte(appareil, True, self.selecteur.get_dimensions()[0] - 1)
+            #label.__texte = appareil
             label.adresse = liste_adresses[i]
             self.selecteur.add_child(label)
 

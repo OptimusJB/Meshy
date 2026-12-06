@@ -9,19 +9,41 @@ class Label(Widget.Widget):
         super().__init__()
         self.x = 0  # nombre OU CENTER
         self.y = 0  # nombre OU CENTER
-        self.size = [max(len(texte), 1) + 1, 1]  # largeur, hauteur
-        self.texte = texte
-        self.retour_ligne = True
+        self.size = [0, 0]
+        self._texte = ""
+        self.set_texte(texte, True)
         self.style = curses.A_NORMAL
 
         self.do_draw = True # si False, le label ne sera pas affiché, mais il sera toujours dans la liste des fils du parent. Cela permet de garder les labels en mémoire, mais de ne pas les afficher.
 
+    def get_texte(self):
+        return self._texte
+
+    def set_texte(self, texte:str, retour_ligne=True, largeur_max = None):
+        # si largeur_max est défini, on coupe le __texte pour qu'il ne dépasse pas cette largeur, en supposant que le retour à la ligne est activé
+        # largeur_max peut être un float ou un int (pourcentage ou nombre de colonnes)
+        # Note : le retour à la ligne n'est pas automatique dans le cas où largeur_max n'est pas atteint (quand pas assez de place)
+
+        self._texte = texte
+        self.retour_ligne = retour_ligne
+
+        if largeur_max is None:
+            self.size[0] = max(len(texte), 1) + 1
+        else:
+            self.size[0] = max(largeur_max, 1) + 1
+
+        if self.retour_ligne:
+            self.size[1] = len(self.get_lignes())
+
+        # on appelle resize pour que le label soit redessiné avec la nouvelle taille
+        if self.ecran is not None and self.parent is not None:
+            self.resize(self.parent.ecran)
 
     def get_lignes(self):
-        if not self.retour_ligne or not self.texte:
-            return [str(self.texte)]
+        if not self.retour_ligne or not self._texte:
+            return [str(self._texte)]
         liste = []
-        texte_split = self.texte.split(" ")
+        texte_split = self._texte.split(" ")
         ligne_actuelle = ""
         avancement = 0
 
@@ -47,7 +69,7 @@ class Label(Widget.Widget):
             lignes = self.get_lignes()
             x = 0#self.x
             if x == CENTER:
-                x = round(self.pourcentage_vers_coordonnes(50)[0] - len(self.texte) / 2)
+                x = round(self.pourcentage_vers_coordonnes(50)[0] - len(self._texte) / 2)
             y = 0#self.y
             if y == CENTER:
                 y = round(self.pourcentage_vers_coordonnes(50)[1] - len(lignes) / 2)

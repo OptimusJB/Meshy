@@ -19,19 +19,22 @@ class LineEdit(Label.Label):
 
     def maj_offset(self):
         x_max = self.get_dimensions()[0] - 1
-        if len(self.texte) > x_max:
-            self.x_offset = len(self.texte) - x_max
+        if len(self.get_texte()) > x_max:
+            self.x_offset = len(self.get_texte()) - x_max
         else:
             self.x_offset = 0
         return self.x_offset
 
     def maj_texte(self):
-        self.texte = self.prefixe + self.contenu + "_"
+        if self.get_texte() != self.prefixe + self.contenu + "_":
+            self.set_texte(self.prefixe + self.contenu + "_")
+        #self.get_texte() = self.prefixe + self.contenu + "_"
 
         self.maj_offset()
         if self.x_offset != 0:
-            # on change le texte
-            self.texte = self.prefixe + "..." + self.contenu[self.x_offset + 3:] + "_"
+            # on change le __texte
+            self.set_texte(self.prefixe + "..." + self.contenu[self.x_offset + 3:] + "_")
+            #self.get_texte() = self.prefixe + "..." + self.contenu[self.x_offset + 3:] + "_"
 
     def draw_custom(self):
         self.maj_texte()

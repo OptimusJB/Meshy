@@ -14,47 +14,32 @@ class VBoxSelector(Widget.Widget):
         self.y_offset = 0
 
     def draw_custom(self):
-        # on check et change la position et la taille y des labels (car leur taille a peut-être changé sans resize)
-        # on détermine l'offset y
         hauteur = self.get_dimensions()[1]
+        hauteurs = [label.size[1] for label in self.fils]  # une seule fois
 
         if 0 <= self.selected < len(self.fils):
-            debut = sum(len(l.get_lignes()) for l in self.fils[:self.selected])
-            fin = debut + len(self.fils[self.selected].get_lignes())
-
+            debut = sum(hauteurs[:self.selected])
+            fin = debut + hauteurs[self.selected]
             if debut < self.y_offset:  # sélection au-dessus de la fenêtre
                 self.y_offset = debut
             elif fin > self.y_offset + hauteur:  # sélection sous la fenêtre
                 self.y_offset = fin - hauteur
 
         # bornes : pas d'offset négatif, pas de vide en bas
-        total = sum(len(l.get_lignes()) for l in self.fils)
-        self.y_offset = max(0, min(self.y_offset, total - hauteur))
+        self.y_offset = max(0, min(self.y_offset, sum(hauteurs) - hauteur))
 
         y = -self.y_offset
-        i = -1
-        for label in self.fils:
-            i += 1
-            nb_lignes = len(label.get_lignes())
-            label.size[1] = nb_lignes
+        for i, (label, nb_lignes) in enumerate(zip(self.fils, hauteurs)):
             label.y = y
-
-
-            # on vérifie qu'on est toujours dans la fenêtre
-            if y >= self.get_dimensions()[1] or y < 0:
-                label.do_draw = False
-                y += nb_lignes
-                continue
-
-            label.do_draw = True
             y += nb_lignes
 
-            # on change le surlignage
-            #log.log("selected = " + str(self.selected) + " i = " + str(i))
-            if i == self.selected:
-                label.style = curses.A_REVERSE
-            else:
-                label.style = curses.A_NORMAL
+            label.do_draw = 0 <= label.y < hauteur
+            if not label.do_draw:
+                continue
+
+            label.style = curses.A_REVERSE if i == self.selected else curses.A_NORMAL
+
+            # mise à jour de la position
             label.resize(self.ecran)
 
     def clear(self):

@@ -12,9 +12,12 @@ class SelecteurAppareil(VBoxSelector):
     def draw_custom(self):
         # on vérifie s'il n'y a pas d'erreur
         if self.parent.search:
-            self.fils = [Label("Recherche en cours...")]
+            self.clear()
+            self.add_child(Label("Recherche en cours..."))
             self.selected = -1
-        elif self.fils and self.fils[0].texte == "Une erreur est survenue":
+        elif self.fils and self.fils[0].get_texte() == "Une erreur est survenue":
+            self.selected = -1
+        elif len(self.fils) == 0:
             self.selected = -1
         elif self.selected == -1:
             self.selected = 0
@@ -23,7 +26,7 @@ class SelecteurAppareil(VBoxSelector):
     def input_custom(self, touche: int) -> bool:
         if not self.fils:
             return False
-        if self.fils and self.fils[0].texte == "Une erreur est survenue":
+        if self.fils and self.fils[0].get_texte() == "Une erreur est survenue":
             return False
         return super().input_custom(touche)
 
