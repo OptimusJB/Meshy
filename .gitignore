@@ -1,0 +1,7 @@
+**/__pycache__
+./venv/
+.idea/
+tests_zone/
+*.txt
+!requirements.txt
+init.sh
