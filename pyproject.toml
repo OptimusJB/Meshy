@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "meshyflasher"
+dynamic = ["version"]
+description = "Flasheur de firmwares MeshCore en terminal (Raspberry Pi, macOS)"
+requires-python = ">=3.10"
+dependencies = [
+    "esptool>=5.0",
+    "adafruit-nrfutil>=0.5.3",
+    "pyserial>=3.5",
+    "requests>=2.31",
+    "rich>=13.0",
+    "questionary>=2.0",
+]
+
+[project.scripts]
+meshyflasher = "meshyflasher.__main__:main"
+
+[tool.hatch.version]
+path = "meshyflasher/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["meshyflasher"]
+exclude = [".DS_Store"]
+
+[tool.hatch.build.targets.sdist]
+include = ["meshyflasher", "pyproject.toml"]
