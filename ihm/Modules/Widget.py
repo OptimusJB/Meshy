@@ -1,5 +1,7 @@
 import curses
 from Modules.Signals import signals
+from Modules.Rect import Rect
+
 
 class Widget:
     def __init__(self):
@@ -7,6 +9,33 @@ class Widget:
         self.parent = None
         self.fils = [] # liste de Widgets qui recevront automatiquement l'input, le draw et le resize
         self.a_focus = False
+
+        self.rect = Rect()
+
+        self.do_draw = True # si False, le widget ne sera pas affiché, mais il sera toujours dans la liste des fils du parent. Cela permet de garder le widget en mémoire, mais de ne pas l'afficher.
+
+        self._selected = False  # utiliser select et unselect pour changer
+
+    def select(self):
+        self._selected = True
+
+    def unselect(self):
+        self._selected = False
+
+    def taille_demandee(self, largeur_max, hauteur_max):
+        # parfois la taille demandée par le widget est trop grand,
+
+    def modifier_rect(self, dico_pixel:dict, dico_pourcentage:dict, dico_ancrage:dict) -> None:
+        # uniquement passer par modifier_rect pour modifier le rect
+        for cle, valeur in dico_pixel.items():
+            self.rect.pixel[cle] = valeur
+        for cle, valeur in dico_pourcentage.items():
+            self.rect.pourcentage[cle] = valeur
+        for cle, valeur in dico_ancrage.items():
+            self.rect.ancrage[cle] = valeur
+
+        if self.parent is not None:
+            self.parent.child_rect_changed()    # on appelle la fonction pour que le parent mette à jour sa taille (container)
 
     def get_dimensions(self)->tuple:
         # renvoie un tuple de la forme (largeur, hauteur)
@@ -73,15 +102,6 @@ class Widget:
         # renvoie un tuple de la forme (%x, %y)
         return (100 / self.get_dimensions()[0] * x, 100 / self.get_dimensions()[1] * y)
 
-    def auto_convert(self, x, y, largeur:int, hauteur:int) -> tuple[int, int]:
-        # fonction qui convertit automatiquement les potentiels pourcentages en coordonnées
-        # peut être utilisé dans resize_custom
-        # si nombre est un float, on considère que c'est un pourcentage
-        if type(x) == float:
-            x = round(largeur / 100 * x)
-        if type(y) == float:
-            y = round(hauteur / 100 * y)
-        return (x, y)
 
     def draw(self) -> None:
         #self.ecran.erase()
@@ -146,15 +166,6 @@ class Widget:
     def changer_vue(self, nom_vue:str):
         signals.add_signal("&ask_changement_vue&", nom_vue)
 
-    def auto_fit(self, x, y, largeur, hauteur, largeur_max, hauteur_max) -> tuple[int, int, int, int]:
-        # renvoie toujours un rectangle valide, contenu dans la fenêtre
-        x, y = self.auto_convert(x, y, largeur_max, hauteur_max)
-        largeur, hauteur = self.auto_convert(largeur, hauteur, largeur_max, hauteur_max)
-        x = max(0, min(x, largeur_max - 1))
-        y = max(0, min(y, hauteur_max - 1))
-        largeur = max(1, min(largeur, largeur_max - x))
-        hauteur = max(1, min(hauteur, hauteur_max - y))
-        return (x, y, largeur, hauteur)
 
     def draw_custom(self) -> None:
         pass    # à redéfinir dans les classes filles
@@ -166,10 +177,18 @@ class Widget:
     def resize_custom(self, largeur_max, hauteur_max) -> tuple[int, int, int, int]:
         # doit renvoyer un tuple de 4 éléments indiquant les nouvelles dimensions à adopter : (x, y, largeur, hauteur)
         # note : x et y sont le coin supérieur gauche du parent, pas du terminal
-        return (0, 0, largeur_max, hauteur_max)  # à redéfinir dans les classes filles
+        self.do_draw = True
+        x, y, largeur, hauteur = self.rect.calculer(largeur_max, hauteur_max)
+        if self.rect.was_cropped():
+            self.do_draw = False
+
+        return (x, y, largeur, hauteur)
 
     def signal_custom(self, nom_signal:str, data):
         pass  # à redéfinir dans les classes filles
 
     def on_ready_custom(self):
         pass  # à redéfinir dans les classes filles
+
+    def child_rect_changed(self):
+        pass    # à redéfinir dans les classes container filles

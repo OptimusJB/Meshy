@@ -7,14 +7,9 @@ CENTER = -1
 class Label(Widget.Widget):
     def __init__(self, texte=""):
         super().__init__()
-        self.x = 0  # nombre OU CENTER
-        self.y = 0  # nombre OU CENTER
-        self.size = [0, 0]
         self._texte = ""
         self.set_texte(texte, True)
         self.style = curses.A_NORMAL
-
-        self.do_draw = True # si False, le label ne sera pas affiché, mais il sera toujours dans la liste des fils du parent. Cela permet de garder les labels en mémoire, mais de ne pas les afficher.
 
     def get_texte(self):
         return self._texte
@@ -24,16 +19,17 @@ class Label(Widget.Widget):
         # largeur_max peut être un float ou un int (pourcentage ou nombre de colonnes)
         # Note : le retour à la ligne n'est pas automatique dans le cas où largeur_max n'est pas atteint (quand pas assez de place)
 
+        # TODO peut-être mettre une vérification de texte identique au précédent pour éviter de tout refaire
         self._texte = texte
         self.retour_ligne = retour_ligne
 
         if largeur_max is None:
-            self.size[0] = max(len(texte), 1) + 1
+            self.rect.pixel["largeur"] = max(len(texte), 1) + 1
         else:
-            self.size[0] = max(largeur_max, 1) + 1
+            self.rect.pixel["largeur"] = max(largeur_max, 1) + 1
 
         if self.retour_ligne:
-            self.size[1] = len(self.get_lignes())
+            self.rect.pixel["hauteur"] = len(self.get_lignes())
 
         # on appelle resize pour que le label soit redessiné avec la nouvelle taille
         if self.ecran is not None and self.parent is not None:
@@ -49,7 +45,7 @@ class Label(Widget.Widget):
 
         while avancement < len(texte_split):
             premier_mot = True
-            while len(ligne_actuelle + texte_split[avancement]) < self.size[0] - self.x or premier_mot:
+            while len(ligne_actuelle + texte_split[avancement]) < self.rect.pixel["largeur"] - self.rect.pixel["x"] or premier_mot:
                 premier_mot = False
                 ligne_actuelle = ligne_actuelle + texte_split[avancement] + " "
                 avancement += 1
@@ -81,11 +77,3 @@ class Label(Widget.Widget):
 
         except curses.error:
             pass
-
-    def resize_custom(self, largeur_max, hauteur_max) -> tuple[int, int, int, int]:
-        self.do_draw = True
-        x, y, largeur, hauteur = self.auto_fit(self.x, self.y, self.size[0], self.size[1], largeur_max, hauteur_max)
-        if y != self.y:
-            self.do_draw = False
-
-        return (x, y, largeur, hauteur)
