@@ -2,7 +2,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Vertical, Center, Middle
 from textual.widgets import Button, Footer, Header, Input, Static, OptionList
 from Log import log
-from Screens.SelectionAppareil import SelectionAppareil
+from screens.SelectionAppareil import SelectionAppareil
 
 class Meshy(App):
     def __init__(self):
@@ -30,7 +30,6 @@ class Meshy(App):
         else:
             # on lance le screen de sélection d'appareils
             self.push_screen(SelectionAppareil())
-
 
 
 if __name__ == "__main__":
