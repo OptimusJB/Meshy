@@ -1,3 +1,5 @@
+import time
+
 from meshcore import MeshCore, EventType
 from bleak import BleakScanner
 import asyncio
@@ -7,18 +9,11 @@ import pexpect
 
 class MeshcoreManager:
     def __init__(self):
-        self.types = {0:"ble", 1:"usb"}
-        self.type = 0
+        self.connexions = {0:"ble", 1:"usb"}
+        self.type_connexion = 0
         self.meshcore = None
-        self.nom_appareil = None
+        self.adresse_appareil = None
         self.pin_appareil = None
-
-    async def se_connecter(self):
-        # connexion automatique au meschore
-        if self.types[self.type] == "ble":
-            self.meshcore = await MeshCore.create_ble(self.nom_appareil, self.pin_appareil)
-        elif self.types[self.type] == "usb":
-            self.meshcore = await MeshCore.create_serial(self.nom_appareil)
 
     async def scan_ble(self):
         log.log("Recherche d'appareils BLE...")
@@ -52,16 +47,26 @@ class MeshcoreManager:
     async def se_connecter_usb(self, nom_appareil):
         try:
             self.meshcore = await MeshCore.create_serial(nom_appareil)
+            self.adresse_appareil = nom_appareil
+            self.pin_appareil = None
+            self.type_connexion = 1
         except Exception as e:
             log.log(f"{e}")
+            raise
         return self.meshcore
 
     async def se_connecter_ble(self, nom_appareil, pin_appareil):
-        await asyncio.to_thread(self.appairer_ble, nom_appareil, pin_appareil)
+        if pin_appareil == "":
+            pin_appareil = None
+        #await asyncio.to_thread(self.appairer_ble, nom_appareil, pin_appareil)
         try:
-            self.meshcore = await MeshCore.create_ble(address=nom_appareil)
+            self.meshcore = await MeshCore.create_ble(address=nom_appareil, pin=pin_appareil)
+            self.adresse_appareil = nom_appareil
+            self.pin_appareil = pin_appareil
+            self.type_connexion = 0
         except Exception as e:
             log.log(f"{e}")
+            raise
         return self.meshcore
 
     def appairer_ble(self, adresse, pin):
@@ -116,7 +121,10 @@ class MeshcoreManager:
                     if resultat in (0, 1):
                         # Envoi du PIN
                         log.log("Envoi du pin")
-                        bt.sendline(str(pin))
+                        if pin == None:
+                            bt.sendline("")
+                        else:
+                            bt.sendline(str(pin))
 
                     elif resultat == 2:
                         # Appairage réussi
@@ -139,8 +147,23 @@ class MeshcoreManager:
 
 meshcore_manager = MeshcoreManager()
 
+async def test():
+    manager = MeshcoreManager()
+    liste = await manager.scan_ble()
+    liste_appareils = liste["appareils"]
+    liste_adresses = liste["adresses"]
+    i = -1
+    for appareil in liste_appareils:
+        i+=1
+        if "IG2I" in str(appareil):
+            time.sleep(5)
+            print(liste_adresses[i])
+            await MeshCore.create_ble(address=liste_adresses[i], pin="123456")
+
+
 if __name__ == '__main__':
     # tests zone
-    MeshcoreManager().appairer_ble("E7:08:A7:5D:47:28", "123456")
+    #MeshcoreManager().appairer_ble("E7:08:A7:5D:47:28", "123456")
     #truc = asyncio.run(MeshcoreManager().scan_ble())
     #print(truc)
+    asyncio.run(test())
