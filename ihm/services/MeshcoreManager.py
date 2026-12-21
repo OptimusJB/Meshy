@@ -6,7 +6,7 @@ import asyncio
 from Log import log
 import serial.tools.list_ports
 from messages.ContactsMaj import ContactsMaj
-from messages.MeshcoreDisconnected import MeshcoreDisconnected
+from messages.PendingMaj import PendingMaj
 import pexpect
 
 class MeshcoreManager:
@@ -62,13 +62,36 @@ class MeshcoreManager:
         return
 
     async def supprimer_contact(self, public_key):
-        log.log("Lancement supprimer_contact")
+        log.log("lancement supprimer_contact")
         resultat = await self.commande(lambda c: c.remove_contact(public_key))
         if resultat.type == EventType.ERROR:
             log.log("Erreur supprimer_contact : " + str(resultat.payload))
             raise RuntimeError(str(resultat.payload))
         log.log("contact supprimé")
         return
+
+    async def set_manual_add_contacts(self, valeur:bool):
+        log.log("lancement set_manual_add_contacts")
+        resultat = await self.commande(lambda c: c.set_manual_add_contacts(valeur))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur set_manual_add_contacts : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        log.log("valeur ajout contacts auto changée")
+        return
+
+    async def add_contact(self, contact_full_infos):
+        log.log("lancement add_contact")
+        resultat = await self.commande(lambda c: c.add_contact(contact_full_infos))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur add_contact : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        log.log("contact ajouté")
+        return
+
+    def get_current_manual_contacts_option(self):
+        if self.meshcore is None:
+            return False
+        return self.meshcore.self_info.get("manual_add_contacts")
 
     async def scan_ble(self):
         log.log("Recherche d'appareils BLE...")
@@ -100,8 +123,12 @@ class MeshcoreManager:
 
     async def on_new_contact(self, event):
         # exécuté seulement lorsqu'un nouvel appareil est découvert (mais pas ajouté automatiquement)
-        log.log("new contact")
+        log.log("new contact : " + str(event.payload))
         contact = event.payload
+
+        if self.handle_screen is None:
+            return
+        self.handle_screen.post_message(PendingMaj([contact]))
 
 
     async def on_advertisement(self, event):

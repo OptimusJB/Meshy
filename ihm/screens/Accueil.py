@@ -3,6 +3,8 @@ import textual.widgets as widgets
 import textual.containers as containers
 import textual.app as app
 from textual.worker import Worker
+
+from messages.PendingMaj import PendingMaj
 from widgets.CompagnonsView import CompagnonsView
 from Log import log
 from services.MeshcoreManager import meshcore_manager
@@ -29,22 +31,44 @@ class Accueil(Screen):
                             yield CompagnonsView(id="liste_contacts")
 
                         with widgets.TabPane("Découverts"):
-
-                            with containers.Horizontal(id="erreur_decouvertes", classes="erreur"):
-                                yield widgets.Static("Erreur lors de la récupération")
-                                yield widgets.Button("Réessayer", id="retry_decouvertes")
+                            yield CompagnonsView(id="liste_pending")
 
                 with widgets.TabPane("Canaux", id="tab_canaux"):
                     yield widgets.Static("Canaux")
 
                 with widgets.TabPane("Paramètres", id="tab_parametres"):
-                    with containers.Horizontal():
-                        yield widgets.Button("Annoncer", id="bouton_annonce")
-                        yield widgets.Checkbox("Tout le réseau", id="checkbox_annonce")
+                    with containers.VerticalScroll():
+                        # annonces
+                        with containers.Horizontal() as element:
+                            element.styles.height = "auto"
+                            element.styles.margin = 0, 0, 1, 0
+                            yield widgets.Button("Annoncer", id="bouton_annonce")
+                            yield widgets.Checkbox("Tout le réseau", id="checkbox_annonce")
+
+                        # mode découvertes
+                        element = widgets.Checkbox("Ajout manuel aux contacts", id="ajout_auto")
+                        element.styles.margin = 0, 0, 1, 0
+                        yield element
 
             yield widgets.Static("Messages")
 
         yield widgets.Footer()
+
+    async def on_checkbox_changed(self, event:widgets.Checkbox.Changed):
+        # on check de quelle checkbox il s'agit
+        checkbox = event.checkbox
+        if checkbox.id == "ajout_auto":
+            if checkbox.disabled:
+                return
+            checkbox.disabled = True
+            valeur = checkbox.value # booléen
+
+            # on lance le worker
+            async def commande():
+                return await meshcore_manager.set_manual_add_contacts(valeur)
+
+            self.run_worker(work=commande, name="set_manual_add_contacts", group="set_manual_add_contacts", exit_on_error=False, exclusive=True)
+
 
     async def on_worker_state_changed(self, event: Worker.StateChanged):
         tache = event.worker
@@ -94,6 +118,48 @@ class Accueil(Screen):
             if etat in [etat.SUCCESS, etat.ERROR]:
                 self.query_one("#bouton_annonce").disabled = False
 
+        elif tache.name == "set_manual_add_contacts":
+            widget_auto = self.query_one("#ajout_auto")
+            if etat == etat.SUCCESS:
+                pass
+            elif etat == etat.ERROR:
+                self.app.notify("Échec du changement du mode manuel", title="Meshcore", severity="error", timeout=3)
+                widget_auto.value = not widget_auto.value
+            if etat in [etat.SUCCESS, etat.ERROR]:
+                widget_auto.disabled = False
+
+        elif tache.name == "add_contact":
+            liste_pending = self.query_one("#liste_pending")
+            if etat == etat.SUCCESS:
+                # on supprime l'élément des pending et on le met dans la liste de contacts
+                liste_contacts = self.query_one("#liste_contacts")
+                element_move = liste_pending.highlighted_child
+                new_element = self.creer_item(element_move.public_key, element_move.full_infos)
+                await liste_pending.supprimer_element(liste_pending.index)
+
+                await liste_contacts.append(new_element)
+                liste_contacts.liste_cles.append(new_element.public_key)
+
+            elif etat == etat.ERROR:
+                self.app.notify("Échec de l'ajout aux contacts", title="Meshcore", severity="error", timeout=3)
+            if etat in [etat.SUCCESS, etat.ERROR]:
+                liste_pending.disabled = False
+
+    def creer_item(self, public_key, infos) -> widgets.ListItem:
+        roles = {"1": "compagnon", "2": "répéteur", "3": "room"}
+        nom = str(infos.get("adv_name"))
+        type_contact = str(infos.get("type"))
+
+        item = widgets.ListItem(
+            widgets.Static(f"[bold]{nom}[/bold]"),
+            widgets.Static(roles.get(type_contact, "inconnu")),
+            widgets.Static(),
+        )
+        item.public_key = public_key
+        item.adv_name = nom
+        item.type_contact = type_contact
+        item.full_infos = infos
+        return item
 
     def charger_contacts(self) -> None:
         liste_contacts = self.query_one("#liste_contacts")
@@ -108,8 +174,49 @@ class Accueil(Screen):
     def charger_decouvertes(self) -> None:
         pass    # TODO à coder
 
-    def on_contacts_maj(self, event: ContactsMaj) -> None:
-        # fonction appelée par meshcore_manager quand de nouveaux contacts sont disponibles
+    async def on_pending_maj(self, event: PendingMaj):
+        # fonction appelée par meshcore_manager quand de nouveaux pendings sont disponibles
+        # event.pending est une liste mais en pratique il y a normalement un seul élément
+        new_pendings = event.pending
+        liste_pending = self.query_one("#liste_pending")
+
+        roles = {
+            "1": "compagnon",
+            "2": "répéteur",
+            "3": "room",
+            "-1": "inconnu"
+        }
+        for element in new_pendings:
+            public_key = str(element.get("public_key"))
+            nom_contact = str(element.get("adv_name"))  # normalement toujours transmis
+            type_contact = str(element.get("type"))  # on utilise get car le type n'est pas forcément transmis
+            type_str = roles.get(type_contact, "-1")
+
+            # on vérifie que le contact n'est pas déjà présent (car contacts_maj renvoie les dernières modifications, pas les nouveaux contacts)
+            if public_key in liste_pending.liste_cles:
+                # on met à jour les infos
+                widget_pending = liste_pending.children[liste_pending.liste_cles.index(public_key)]
+                widget_pending.type_contact = type_contact
+                widget_pending.public_key = public_key
+                widget_pending.adv_name = nom_contact
+                widget_pending.full_infos = element
+                return
+
+            # on stocke toutes les infos dans le widget
+            widget_pending = widgets.ListItem(widgets.Static(f"[bold]{nom_contact}[/bold]"),
+                                              widgets.Static(f"{type_str}"), widgets.Static())
+            widget_pending.type_contact = type_contact
+            widget_pending.public_key = public_key
+            widget_pending.adv_name = nom_contact
+            widget_pending.full_infos = element
+
+            liste_pending.append(widget_pending)
+            liste_pending.liste_cles.append(public_key)
+
+            self.app.notify(f"Nouveau contact en attente : {nom_contact}", title="Découvertes", severity="information", timeout=3)
+
+    async def on_contacts_maj(self, event: ContactsMaj) -> None:
+        # fonction appelée par meshcore_manager quand une mise à jourde contacts est disponible
         # on ajoute dans la liste les nouveaux contacts
         new_contacts = event.contacts
         liste_contacts = self.query_one("#liste_contacts")
@@ -127,7 +234,13 @@ class Accueil(Screen):
 
             # on vérifie que le contact n'est pas déjà présent (car contacts_maj renvoie les dernières modifications, pas les nouveaux contacts)
             if public_key in liste_contacts.liste_cles:
-                continue
+                # on met à jour les infos
+                widget_contact = liste_contacts.children[liste_contacts.liste_cles.index(public_key)]
+                widget_contact.type_contact = type_contact
+                widget_contact.public_key = public_key
+                widget_contact.adv_name = nom_contact
+                widget_contact.full_infos = element
+                return
 
             # on stocke toutes les infos dans le widget
             widget_contact = widgets.ListItem(widgets.Static(f"[bold]{nom_contact}[/bold]"),
@@ -135,11 +248,37 @@ class Accueil(Screen):
             widget_contact.type_contact = type_contact
             widget_contact.public_key = public_key
             widget_contact.adv_name = nom_contact
+            widget_contact.full_infos = element
 
             liste_contacts.append(widget_contact)
             liste_contacts.liste_cles.append(public_key)
 
             self.app.notify(f"Nouveau contact : {nom_contact}", title="Contacts", severity="information", timeout=3)
+
+    def on_tabbed_content_tab_activated(self, event:widgets.TabbedContent.TabActivated):
+        # on regarde si le nouveau tab est celui des paramètres
+        new_pane = event.pane
+        if new_pane.id == "tab_parametres":
+            # on met à jour les valeurs
+            log.log("changement")
+            with self.prevent(widgets.Checkbox.Changed):
+                self.query_one("#ajout_auto").value = meshcore_manager.get_current_manual_contacts_option()
+
+    def on_list_view_selected(self, event:widgets.ListView.Selected):
+        list_view = event.list_view
+
+        # on regarde de quel ListView il s'agit
+        if list_view.id == "liste_pending":
+            if list_view.disabled:
+                return
+            list_view.disabled = True
+            element = event.item
+
+            # on lance le worker
+            async def commande():
+                await meshcore_manager.add_contact(element.full_infos)
+
+            self.run_worker(work=commande, name="add_contact", group="add_contact", exit_on_error=False, exclusive=True)
 
     def on_button_pressed(self, event:widgets.Button.Pressed) -> None:
         bouton = event.button

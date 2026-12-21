@@ -1,4 +1,4 @@
-from textual.widgets import ListView
+from textual.widgets import ListView, ListItem
 from textual.worker import Worker
 from Log import log
 from services.MeshcoreManager import meshcore_manager
@@ -10,7 +10,17 @@ class CompagnonsView(ListView):
         ("delete", "supprimer", "Supprimer")
     ]
 
-    liste_cles = []
+    def __init__(
+        self,
+        *children: ListItem,
+        initial_index: int | None = 0,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+    ):
+        super().__init__(*children, initial_index=initial_index, name=name, id=id, classes=classes, disabled=disabled)
+        self.liste_cles = []
 
     async def supprimer_element(self, index):
         # fonction qui supprime l'élément et sa public_key associée
@@ -44,6 +54,11 @@ class CompagnonsView(ListView):
 
             # on lance la suppression
             self.run_worker(work=suppression, name="supprimer_contact", group="supprimer_contact", exit_on_error=False, exclusive=True)
+
+        elif self.id == "liste_pending":
+            # Il s'agit de la liste des pending
+            await self.supprimer_element(self.index)
+            self.disabled = False
 
     async def action_supprimer(self):
         if self.disabled:
