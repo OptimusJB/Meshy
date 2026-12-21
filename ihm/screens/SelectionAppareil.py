@@ -1,5 +1,4 @@
 import asyncio
-from enum import auto
 
 import serial
 from meshcore.ble_cx import BleConnectAfterPairingError
@@ -11,7 +10,7 @@ import textual.widgets as widgets
 import textual.containers as containers
 from Log import log
 
-from Log import Log
+from screens.Accueil import Accueil
 from services.MeshcoreManager import meshcore_manager
 
 class SelectionAppareil(Screen):
@@ -20,7 +19,6 @@ class SelectionAppareil(Screen):
         super().__init__()
 
     def compose(self) -> ComposeResult:
-
         yield widgets.Header()
         with widgets.TabbedContent(initial="tab_bluetooth"):
             with widgets.TabPane("Bluetooth", id="tab_bluetooth", classes="bluetooth"):
@@ -120,6 +118,9 @@ class SelectionAppareil(Screen):
 
                 else:
                     self.app.notify("Connexion réussie", title="Meshcore", severity="information",timeout=3)
+                    # on recrée le mode
+                    self.app.remove_mode("Accueil")
+                    self.app.add_mode("Accueil", Accueil)
                     await self.app.switch_mode("Accueil")
 
                 # on active les listView
@@ -138,7 +139,7 @@ class SelectionAppareil(Screen):
                 liste.loading = False
                 self.query_one("Button.bluetooth").disabled = False
 
-            if tache.name == "scan_ble":
+            if tache.name == "scan_usb":
                 # on ajoute un message d'erreur
                 liste = self.query_one("ListView.usb")
                 liste.clear()
@@ -181,7 +182,7 @@ class SelectionAppareil(Screen):
 
     def on_list_view_selected(self, event:widgets.ListView.Selected):
         # on s'arrête si les listes sont déjà désactivées (pour éviter double appui rapide)
-        if self.query_one("ListView.bluetooth").disabled:
+        if event.list_view.disabled:
             return
 
         # on désactive les listview
@@ -199,11 +200,16 @@ class SelectionAppareil(Screen):
             pin = self.query_one("#code_pin").value
             log.log("code pin : " + pin)
 
-            self.run_worker(work=meshcore_manager.se_connecter_ble(adresse, pin), name="connexion_meshcore", group="connexion_meshcore", exit_on_error=False, exclusive=True)
+            async def connexion():
+                return await meshcore_manager.se_connecter_ble(adresse, pin)
+
+            self.run_worker(work=connexion, name="connexion_meshcore", group="connexion_meshcore", exit_on_error=False, exclusive=True)
 
         elif event.list_view.has_class("usb"):
-            self.run_worker(work=meshcore_manager.se_connecter_usb(adresse), name="connexion_meshcore", group="connexion_meshcore", exit_on_error=False, exclusive=True)
+            async def connexion():
+                return await meshcore_manager.se_connecter_usb(adresse)
 
+            self.run_worker(work=connexion, name="connexion_meshcore", group="connexion_meshcore", exit_on_error=False, exclusive=True)
 
     def on_mount(self) -> None:
         # on lance la recherche des appareils bluetooth et usb

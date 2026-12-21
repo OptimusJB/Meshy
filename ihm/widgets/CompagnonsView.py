@@ -1,0 +1,53 @@
+from textual.widgets import ListView
+from textual.worker import Worker
+from Log import log
+from services.MeshcoreManager import meshcore_manager
+from screens.ConfirmDialog import ConfirmDialog
+
+
+class CompagnonsView(ListView):
+    BINDINGS = [
+        ("delete", "supprimer", "Supprimer")
+    ]
+
+    liste_cles = []
+
+    async def supprimer_element(self, index):
+        # fonction qui supprime l'élément et sa public_key associée
+        self.liste_cles.remove(self.children[index].public_key)
+        await self.pop(index)
+
+    async def on_worker_state_changed(self, event: Worker.StateChanged):
+        tache = event.worker
+        if tache.name == "supprimer_contact":
+            if event.state == event.state.SUCCESS:
+                await self.supprimer_element(self.index)
+
+            elif event.state == event.state.ERROR:
+                self.app.notify("Échec de la suppression du contact", title="Meshcore", severity="error", timeout=3)
+
+            if event.state in [event.state.SUCCESS, event.state.ERROR]:
+                self.disabled = False
+
+    async def fin_push_screen(self, result):
+        if not result:
+            self.disabled = False
+            return
+
+        if self.id == "liste_contacts":
+            # Il s'agit de la liste de contacts (et non de découvertes)
+            # on récupère la clé publique de l'élément sélectionné
+            public_key = self.highlighted_child.public_key
+
+            async def suppression():
+                return await meshcore_manager.supprimer_contact(public_key)
+
+            # on lance la suppression
+            self.run_worker(work=suppression, name="supprimer_contact", group="supprimer_contact", exit_on_error=False, exclusive=True)
+
+    async def action_supprimer(self):
+        if self.disabled:
+            return
+        self.disabled = True
+
+        self.app.push_screen(ConfirmDialog(f"Supprimer {self.highlighted_child.adv_name} ?"), self.fin_push_screen)

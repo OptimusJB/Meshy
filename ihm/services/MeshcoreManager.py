@@ -5,6 +5,8 @@ from bleak import BleakScanner
 import asyncio
 from Log import log
 import serial.tools.list_ports
+from messages.ContactsMaj import ContactsMaj
+from messages.MeshcoreDisconnected import MeshcoreDisconnected
 import pexpect
 
 class MeshcoreManager:
@@ -14,6 +16,59 @@ class MeshcoreManager:
         self.meshcore = None
         self.adresse_appareil = None
         self.pin_appareil = None
+        self.handle_screen = None
+        self.lastmod = 0
+        self.radio_lock = asyncio.Lock()
+
+    async def commande(self, fonction):
+        """
+        Exécute une commande radio en exclusivité.
+        fonction : reçoit meshcore.commands et renvoie la coroutine à attendre.
+        """
+        async with self.radio_lock:
+            if self.meshcore is None or not self.meshcore.is_connected:
+                raise ConnectionError("Meshcore not connected")
+
+            return await fonction(self.meshcore.commands)
+
+    async def get_contacts(self):
+        log.log("lancement get_contacts")
+        resultat = await self.commande(lambda c: c.get_contacts(lastmod=self.lastmod))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur get_contacts : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        self.lastmod = resultat.attributes["lastmod"]
+        log.log(f"lastmod : {self.lastmod}")
+        contacts = resultat.payload
+        log.log(f"{len(contacts)} contacts trouvés")
+        return contacts
+
+    async def annoncer(self, est_tout_le_monde=True):
+        log.log(f"lancement annoncer. Tout le monde : {est_tout_le_monde}")
+        resultat = await self.commande(lambda c: c.send_advert(flood=est_tout_le_monde))
+        if resultat.type == EventType.ERROR:
+            log.log(f"Erreur annoncer : {resultat.payload}")
+            raise RuntimeError(str(resultat.payload))
+        return
+
+    async def set_name(self, nom):
+        log.log("lancement set_name")
+        resultat = await self.commande(lambda c: c.set_name(nom))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur set_name : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        contacts = resultat.payload
+        log.log("nom changé")
+        return
+
+    async def supprimer_contact(self, public_key):
+        log.log("Lancement supprimer_contact")
+        resultat = await self.commande(lambda c: c.remove_contact(public_key))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur supprimer_contact : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        log.log("contact supprimé")
+        return
 
     async def scan_ble(self):
         log.log("Recherche d'appareils BLE...")
@@ -43,13 +98,50 @@ class MeshcoreManager:
         log.log(f"{len(resultat)} appareils USB trouvés")
         return {"type":"usb", "appareils":resultat, "adresses":resultat}
 
+    async def on_new_contact(self, event):
+        # exécuté seulement lorsqu'un nouvel appareil est découvert (mais pas ajouté automatiquement)
+        log.log("new contact")
+        contact = event.payload
+
+
+    async def on_advertisement(self, event):
+        # exécuté seulement lorsqu'un contact (ajouté maintenant ou avant) émet une annonce
+        log.log(f"advertisement par : {event.payload["public_key"]}")
+        try:
+            contacts = await self.get_contacts()  # nouveaux contacts depuis le dernier get_contacts
+            #log.log("contacts : " + str(contacts))
+        except (ConnectionError, RuntimeError):
+            log.log("Erreur lors de la récupération des contacts")
+            self.handle_screen.app.notify(
+                "Une erreur est survenue lors de la récupération des contacts.",
+                title="Meshcore", severity="error", timeout=5)
+            return
+
+        if self.handle_screen is None:
+            return
+        self.handle_screen.post_message(ContactsMaj(contacts))
+
+    async def init_subscribers(self):
+        # fonction qui crée tous les handlers d'évènements liés au meshcore*
+        """
+        await self.meshcore.ensure_contacts()   # premier chargement des contacts
+        self.current_contacts = set(self.meshcore.contacts.keys())
+        self.meshcore.auto_update_contacts = True   # activation de la mise à jour automatique des contacts
+        self.new_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
+        """
+        self.subscribe_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
+        self.subscribe_advertisement = self.meshcore.subscribe(EventType.ADVERTISEMENT, self.on_advertisement)
+
     # TODO mettre un return None si déjà connecté (à faire après fonction déconnexion (qui doit mettre self.meshcore = None))
     async def se_connecter_usb(self, nom_appareil):
         try:
             self.meshcore = await MeshCore.create_serial(nom_appareil)
-            self.adresse_appareil = nom_appareil
-            self.pin_appareil = None
-            self.type_connexion = 1
+            if self.meshcore is not None:
+                self.adresse_appareil = nom_appareil
+                self.pin_appareil = None
+                self.type_connexion = 1
+                self.lastmod = 0
+                await self.init_subscribers()
         except Exception as e:
             log.log(f"{e}")
             raise
@@ -61,13 +153,28 @@ class MeshcoreManager:
         #await asyncio.to_thread(self.appairer_ble, nom_appareil, pin_appareil)
         try:
             self.meshcore = await MeshCore.create_ble(address=nom_appareil, pin=pin_appareil)
-            self.adresse_appareil = nom_appareil
-            self.pin_appareil = pin_appareil
-            self.type_connexion = 0
+            if self.meshcore is not None:
+                self.adresse_appareil = nom_appareil
+                self.pin_appareil = pin_appareil
+                self.type_connexion = 0
+                self.lastmod = 0
+                await self.init_subscribers()
         except Exception as e:
             log.log(f"{e}")
             raise
         return self.meshcore
+
+    async def se_deconnecter(self) -> bool:
+        # renvoie False si déjà déconnecté
+        log.log("déconnexion")
+        if self.meshcore is None or not self.meshcore.is_connected:
+            self.meshcore = None
+            log.log("terminé 1")
+            return False
+        await self.meshcore.disconnect()
+        self.meshcore = None
+        log.log("terminé 2")
+        return True
 
     def appairer_ble(self, adresse, pin):
         PROMPT = r"\[[^\]\r\n]+\][>#]"
@@ -148,6 +255,7 @@ class MeshcoreManager:
 meshcore_manager = MeshcoreManager()
 
 async def test():
+    """
     manager = MeshcoreManager()
     liste = await manager.scan_ble()
     liste_appareils = liste["appareils"]
@@ -159,6 +267,9 @@ async def test():
             time.sleep(5)
             print(liste_adresses[i])
             await MeshCore.create_ble(address=liste_adresses[i], pin="123456")
+    """
+    manager = MeshcoreManager()
+    await MeshCore.create_serial("/dev/ttyACM0")
 
 
 if __name__ == '__main__':

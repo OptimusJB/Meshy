@@ -2,6 +2,7 @@
 ./venv/
 .idea/
 tests_zone/
+ihm/archive/
 *.txt
 !requirements.txt
 init.sh
