@@ -176,21 +176,29 @@ class MeshcoreManager:
             return
         self.handle_screen.post_message(ContactsMaj(contacts))
 
+    def get_contact_by_key_prefix(self, prefix):
+        # fonction personnalisée qui fait pareil que la fonction meshcore du même nom,
+        # mais qui vérifie aussi les ambiguités
+        liste_contacts = []
+        for contact in self.meshcore.contacts.keys():
+            if contact.startswith(prefix):
+                liste_contacts.append(self.meshcore.contacts[contact])
+        return liste_contacts
+
     async def on_contact_message(self, event):
         log.log(f"contact_message par : {event.payload["pubkey_prefix"]} (public_key incomplète):")
         prefixe_key = event.payload["pubkey_prefix"]    # la clé publique n'est pas entière
-        contact = self.meshcore.get_contact_by_key_prefix(prefixe_key)
-
-        if contact is None:
+        contact = self.get_contact_by_key_prefix(prefixe_key)
+        log.log(f"contact : {contact}")
+        if not contact:
             # contacts pas encore chargés ou contact récent : on recharge la liste
             try:
                 await self.commande(lambda c: c.get_contacts())
             except ConnectionError:
                 pass
-            contact = self.meshcore.get_contact_by_key_prefix(prefixe_key)
-            if contact is None: # n'est pas censé arriver
+            contact = self.get_contact_by_key_prefix(prefixe_key)
+            if not contact:
                 log.log("Erreur on_contact_message : le contact n'a pas été identifié")
-                return
 
         #nom = contact["adv_name"]
         #log.log(f"message de {nom} : {event.payload['text']}")

@@ -30,6 +30,8 @@ class MessagesView(Screen):
 
         self.sendings = []
 
+        self.is_ambigu = False
+
     def reset(self):
         self.sendings = []
         self.messages = []
@@ -84,7 +86,13 @@ class MessagesView(Screen):
                     self.app.notify("Une erreur est survenue lors de l'envoi du message", title="Meshcore", severity="error", timeout=3)
 
             if event.state in [event.state.SUCCESS, event.state.ERROR]:
-                self.query_one("#barre_message").disabled = False
+                if self.infos["public_key"] != "&AMBIGU&":
+                    self.query_one("#barre_message").disabled = False
+                    self.is_ambigu = False
+                else:
+                    self.is_ambigu = True
+
+
 
     def action_on_escape(self):
         self.dismiss(None)
@@ -184,4 +192,12 @@ class MessagesView(Screen):
     def on_screen_resume(self): # appelé à chaque fois
         self.reset()
         self.query_one("#titre").content = f"Conversation avec [bold]{self.infos["adv_name"]}[/bold]"
+        if self.infos["public_key"] == "&AMBIGU&":
+            if not self.query_one("#barre_message").disabled:
+                self.query_one("#barre_message").disabled = True
+                self.is_ambigu = True
+        elif self.is_ambigu and self.query_one("#barre_message").disabled:
+            self.query_one("#barre_message").disabled = False
+            self.is_ambigu = False
+
         self.charger_messages()

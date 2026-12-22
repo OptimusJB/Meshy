@@ -252,8 +252,17 @@ class Accueil(Screen):
             self.app.notify(f"Nouveau contact : {nom_contact}", title="Contacts", severity="information", timeout=3)
 
     async def on_contact_message(self, event:ContactMessage):
+        log.log("truc")
         infos_message = event.infos
-        infos_contact = event.contact
+        infos_contacts = event.contact
+        if len(infos_contacts) != 1:
+            # ambiguité ou inconnu
+            self.app.notify("Un nouveau message est arrivé, mais il est impossible d'identifier précisément l'envoyeur", title="Ambiguïté", severity="warning", timeout=3)
+            infos_contact = {"adv_name":"Inconnu/Ambiguïté", "public_key":"&AMBIGU&", "type":"1"}   # TODO à l'avenir, ajouter des éléments ici dans le cas où on utilise d'autres attributs
+            event.contact = infos_contact
+            await self.on_contacts_maj(ContactsMaj({"&AMBIGU&":infos_contact}))
+        else:
+            infos_contact = infos_contacts[0]
         database.add_contact_receive_message(meshcore_manager.meshcore.self_info["public_key"], infos_contact["public_key"], infos_message["text"])
 
         # on envoie l'event au MessagesView si c'est ouvert
