@@ -4,11 +4,15 @@ import textual.containers as containers
 import textual.app as app
 from textual.worker import Worker
 
+from messages.Ack import Ack
+from messages.ContactMessage import ContactMessage
+from messages.ContactsMaj import ContactsMaj
 from messages.PendingMaj import PendingMaj
+from screens.MessagesView import MessagesView
 from widgets.CompagnonsView import CompagnonsView
 from Log import log
 from services.MeshcoreManager import meshcore_manager
-from messages.ContactsMaj import ContactsMaj
+from services.DataBase import database
 
 class Accueil(Screen):
     def __init__(self):
@@ -88,16 +92,7 @@ class Accueil(Screen):
                     "-1":"inconnu"
                 }
                 for public_key, element in contacts.items():
-                    nom_contact = str(element.get("adv_name"))   # normalement toujours transmis
-                    type_contact = str(element.get("type"))  # on utilise get car le type n'est pas forcément transmis
-                    type_str = roles.get(type_contact, "-1")
-
-                    # on stocke toutes les infos dans le widget
-                    widget_contact = widgets.ListItem(widgets.Static(f"[bold]{nom_contact}[/bold]"), widgets.Static(f"{type_str}"), widgets.Static())
-                    widget_contact.type_contact = type_contact
-                    widget_contact.public_key = public_key
-                    widget_contact.adv_name = nom_contact
-
+                    widget_contact = self.creer_item(public_key, element)
                     liste_contacts.append(widget_contact)
                     liste_contacts.liste_cles.append(public_key)
 
@@ -240,6 +235,7 @@ class Accueil(Screen):
                 widget_contact.public_key = public_key
                 widget_contact.adv_name = nom_contact
                 widget_contact.full_infos = element
+                widget_contact.children[0].content = f"[bold]{nom_contact}[/bold]"
                 return
 
             # on stocke toutes les infos dans le widget
@@ -255,6 +251,21 @@ class Accueil(Screen):
 
             self.app.notify(f"Nouveau contact : {nom_contact}", title="Contacts", severity="information", timeout=3)
 
+    async def on_contact_message(self, event:ContactMessage):
+        infos_message = event.infos
+        infos_contact = event.contact
+        database.add_contact_receive_message(meshcore_manager.meshcore.self_info["public_key"], infos_contact["public_key"], infos_message["text"])
+
+        # on envoie l'event au MessagesView si c'est ouvert
+        if isinstance(self.app.screen, MessagesView) and self.app.screen.type == 0 and self.app.screen.infos["public_key"] == infos_contact["public_key"]:
+            self.app.screen.post_message(event)
+        else:
+            self.app.notify(infos_message["text"], title=infos_contact["adv_name"], severity="information", timeout=3)
+
+    async def on_ack(self, event: Ack):
+        if isinstance(self.app.screen, MessagesView):
+            self.app.screen.post_message(event)
+
     def on_tabbed_content_tab_activated(self, event:widgets.TabbedContent.TabActivated):
         # on regarde si le nouveau tab est celui des paramètres
         new_pane = event.pane
@@ -266,6 +277,7 @@ class Accueil(Screen):
 
     def on_list_view_selected(self, event:widgets.ListView.Selected):
         list_view = event.list_view
+        item = event.item
 
         # on regarde de quel ListView il s'agit
         if list_view.id == "liste_pending":
@@ -279,6 +291,26 @@ class Accueil(Screen):
                 await meshcore_manager.add_contact(element.full_infos)
 
             self.run_worker(work=commande, name="add_contact", group="add_contact", exit_on_error=False, exclusive=True)
+
+        elif list_view.id == "liste_contacts":
+            if list_view.disabled:
+                return
+
+            if item.type_contact != "1":
+                self.app.notify("Ce type d'appareil n'est pas pris en charge", title="Meshcore", severity="warning", timeout=3)
+                return
+
+            list_view.disabled = True
+
+            # on met le MessagesView
+            messages_view = self.app.get_screen("MessagesView")
+            messages_view.type = 0
+            messages_view.infos = item.full_infos
+            self.app.push_screen("MessagesView", callback=self.messages_view_ended)
+
+    def messages_view_ended(self, result):
+        log.log("ended")
+        self.query_one("#liste_contacts").disabled = False
 
     def on_button_pressed(self, event:widgets.Button.Pressed) -> None:
         bouton = event.button
@@ -301,12 +333,15 @@ class Accueil(Screen):
 
             self.run_worker(work=annoncer, name="annonce", group="annonce", exit_on_error=False, exclusive=True)
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         for element in self.query(".erreur"):
             element.display = False
 
         # on met la référence de ce screen dans meshcore_manager pour recevoir les nouveaux contacts
         meshcore_manager.handle_screen = self
+
+        meshcore_manager.init_subscribers()
+        await meshcore_manager.start_receive_messages()
 
         # on lance le chargement des contacts et des paramètres
         self.charger_contacts()

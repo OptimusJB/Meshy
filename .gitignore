@@ -6,3 +6,4 @@ ihm/archive/
 *.txt
 !requirements.txt
 init.sh
+*.db

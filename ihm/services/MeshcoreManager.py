@@ -7,7 +7,11 @@ from Log import log
 import serial.tools.list_ports
 from messages.ContactsMaj import ContactsMaj
 from messages.PendingMaj import PendingMaj
+from messages.ContactMessage import ContactMessage
+from messages.Ack import Ack
 import pexpect
+
+MAX_TEXT_LEN = 160  # constante du firmware
 
 class MeshcoreManager:
     def __init__(self):
@@ -88,6 +92,30 @@ class MeshcoreManager:
         log.log("contact ajouté")
         return
 
+    async def send_contact_message(self, contact_full_infos, message):
+        log.log("lancement send_contact_message")
+        if self.trop_grand(message, self.limite_dm()):
+            log.log("message trop grand")
+            raise BufferError("Message trop grand")
+
+        resultat = await self.commande(lambda c: c.send_msg(contact_full_infos["public_key"], message))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur send_contact_message : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        log.log(f"message envoyé : {resultat.payload["expected_ack"]}")
+        return resultat.payload["expected_ack"].hex()   # .hex() obligatoire pour se baser sur le code de on_ack (déjà sous forme de string)
+
+
+    def limite_dm(self):
+        return MAX_TEXT_LEN
+
+    def limite_canal(self, mc):
+        nom = self.meshcore.self_info["name"]
+        return MAX_TEXT_LEN - len(nom.encode("utf-8")) - 2
+
+    def trop_grand(self, texte, limite):
+        return len(texte.encode("utf-8")) > limite
+
     def get_current_manual_contacts_option(self):
         if self.meshcore is None:
             return False
@@ -148,6 +176,34 @@ class MeshcoreManager:
             return
         self.handle_screen.post_message(ContactsMaj(contacts))
 
+    async def on_contact_message(self, event):
+        log.log(f"contact_message par : {event.payload["pubkey_prefix"]} (public_key incomplète):")
+        prefixe_key = event.payload["pubkey_prefix"]    # la clé publique n'est pas entière
+        contact = self.meshcore.get_contact_by_key_prefix(prefixe_key)
+
+        if contact is None:
+            # contacts pas encore chargés ou contact récent : on recharge la liste
+            try:
+                await self.commande(lambda c: c.get_contacts())
+            except ConnectionError:
+                pass
+            contact = self.meshcore.get_contact_by_key_prefix(prefixe_key)
+            if contact is None: # n'est pas censé arriver
+                log.log("Erreur on_contact_message : le contact n'a pas été identifié")
+                return
+
+        #nom = contact["adv_name"]
+        #log.log(f"message de {nom} : {event.payload['text']}")
+        if self.handle_screen is None:
+            return
+        self.handle_screen.post_message(ContactMessage(event.payload, contact))
+
+    async def on_ack(self, event):
+        code = event.payload.get("code")
+
+        if code and self.handle_screen is not None:
+            self.handle_screen.post_message(Ack(code))
+
     async def init_subscribers(self):
         # fonction qui crée tous les handlers d'évènements liés au meshcore*
         """
@@ -158,6 +214,11 @@ class MeshcoreManager:
         """
         self.subscribe_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
         self.subscribe_advertisement = self.meshcore.subscribe(EventType.ADVERTISEMENT, self.on_advertisement)
+        self.subscribe_contact_message = self.meshcore.subscribe(EventType.CONTACT_MSG_RECV, self.on_contact_message)
+        self.subscribe_ack = self.meshcore.subscribe(EventType.ACK, self.on_ack)
+
+    async def start_receive_messages(self):
+        await self.meshcore.start_auto_message_fetching()
 
     # TODO mettre un return None si déjà connecté (à faire après fonction déconnexion (qui doit mettre self.meshcore = None))
     async def se_connecter_usb(self, nom_appareil):
@@ -193,14 +254,12 @@ class MeshcoreManager:
 
     async def se_deconnecter(self) -> bool:
         # renvoie False si déjà déconnecté
-        log.log("déconnexion")
         if self.meshcore is None or not self.meshcore.is_connected:
             self.meshcore = None
-            log.log("terminé 1")
             return False
         await self.meshcore.disconnect()
         self.meshcore = None
-        log.log("terminé 2")
+        log.log("compagnon déconnecté")
         return True
 
     def appairer_ble(self, adresse, pin):

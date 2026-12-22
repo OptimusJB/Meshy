@@ -45,7 +45,7 @@ class SelectionAppareil(Screen):
         self.query_one("Button.bluetooth").disabled = True
         self.query_one("ListView.bluetooth").loading = True
         # on lance le scan
-        self.run_worker(work=meshcore_manager.scan_ble(), name="scan_ble")
+        self.run_worker(work=meshcore_manager.scan_ble(), name="scan_ble", exit_on_error=False)
 
     def lancer_scan_usb(self):
         if self.query_one("Button.usb").disabled:
