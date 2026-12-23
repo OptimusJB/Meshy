@@ -23,6 +23,23 @@ class CanauxView(ListView):
         super().__init__(*children, initial_index=initial_index, name=name, id=id, classes=classes, disabled=disabled)
         self.liste_cles = []
 
+    def trier(self, recherche: str):
+        if self.disabled or recherche == "":
+            return
+        self.disabled = True
+        self.index = None
+        i = 0
+        for index_element in range(len(self.liste_cles)):
+            element = self.children[index_element]
+            if recherche.lower() in element.channel_name.lower():
+                # on le met au dessus
+                self.move_child(element, before=i)
+                self.liste_cles.insert(i, self.liste_cles.pop(index_element))
+                i += 1
+
+        self.index = 0 if self.children else None
+        self.disabled = False
+
     async def supprimer_element(self, index):
         # fonction qui supprime l'élément et sa public_key associée
         self.liste_cles.remove(self.children[index].channel_secret)

@@ -37,9 +37,11 @@ class Accueil(Screen):
                                 yield texte
                                 yield widgets.Button("Réessayer", id="retry_enregistres")
 
+                            yield widgets.Input(placeholder="Rechercher", id="rechercher_contacts")
                             yield CompagnonsView(id="liste_contacts")
 
                         with widgets.TabPane("Découverts"):
+                            yield widgets.Input(placeholder="Rechercher", id="rechercher_pending")
                             yield CompagnonsView(id="liste_pending")
 
                 with widgets.TabPane("Canaux", id="tab_canaux"):
@@ -49,7 +51,10 @@ class Accueil(Screen):
                         yield texte
                         yield widgets.Button("Réessayer", id="retry_canaux")
 
-                    yield widgets.Button("Nouveau canal", id="nouveau_canal")
+                    with containers.Horizontal() as horizontal:
+                        horizontal.styles.height = "auto"
+                        yield widgets.Button("Nouveau canal", id="nouveau_canal")
+                        yield widgets.Input(placeholder="Rechercher", id="rechercher_canaux")
 
                     yield CanauxView(id="liste_canaux")
 
@@ -259,7 +264,7 @@ class Accueil(Screen):
                 widget_pending.public_key = public_key
                 widget_pending.adv_name = nom_contact
                 widget_pending.full_infos = element
-                return
+                continue
 
             # on stocke toutes les infos dans le widget
             widget_pending = widgets.ListItem(widgets.Static(f"[bold]{nom_contact}[/bold]"),
@@ -300,7 +305,7 @@ class Accueil(Screen):
                 widget_contact.adv_name = nom_contact
                 widget_contact.full_infos = element
                 widget_contact.children[0].content = f"[bold]{nom_contact}[/bold]"
-                return
+                continue
 
             # on stocke toutes les infos dans le widget
             widget_contact = widgets.ListItem(widgets.Static(f"[bold]{nom_contact}[/bold]"),
@@ -443,6 +448,17 @@ class Accueil(Screen):
             liste_canaux.liste_cles.append(canal["channel_secret"])
 
         self.query_one("#nouveau_canal").disabled = False
+
+    async def on_input_changed(self, event:widgets.Input.Changed):
+        # on détermine l'input concerné
+        input_changed = event.input
+
+        if input_changed.id == "rechercher_contacts":
+            self.query_one("#liste_contacts").trier(input_changed.value)
+        elif input_changed.id == "rechercher_pending":
+            self.query_one("#liste_pending").trier(input_changed.value)
+        if input_changed.id == "rechercher_canaux":
+            self.query_one("#liste_canaux").trier(input_changed.value)
 
     def on_button_pressed(self, event:widgets.Button.Pressed) -> None:
         bouton = event.button
