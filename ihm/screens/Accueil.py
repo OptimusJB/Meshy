@@ -72,9 +72,45 @@ class Accueil(Screen):
                         element.styles.margin = 0, 0, 1, 0
                         yield element
 
+                        # nom du compagnon
+                        element = widgets.Input(placeholder="Enntrez le nom de votre compagnon", id="nom_compagnon")
+                        element.styles.margin = 0, 0, 1, 0
+                        with containers.Horizontal() as horizontal:
+                            horizontal.styles.height = "auto"
+                            yield element
+                            element.styles.width = "1fr"
+                            yield widgets.Button("Changer le nom", id="changer_nom_compagnon")
+
+                        # sélection de région
+                        options = [
+                            (f"{preset['title']} — {preset['description']}", i)
+                            for i, preset in enumerate(meshcore_manager.get_freq_presets())
+                        ]
+
+                        element = widgets.Select(options, prompt="Choisir une configuration radio", allow_blank=True, id="radio_preset")
+                        element.styles.margin = 0, 0, 1, 0
+                        yield element
+
             yield widgets.Static("Messages")
 
         yield widgets.Footer()
+
+    async def on_select_changed(self, event:widgets.Select.Changed):
+        widget_select = event.select
+        if widget_select.id == "radio_preset":
+            if widget_select.value is widgets.Select.NULL:
+                return
+            if widget_select.disabled:
+                return
+            widget_select.disabled = True
+
+            preset = meshcore_manager.get_freq_presets()[event.value]
+
+            # on lance le worker
+            async def commande():
+                return await meshcore_manager.set_freq(preset["frequency"], preset["spreading_factor"], preset["bandwidth"], preset["coding_rate"])
+
+            self.run_worker(work=commande, name="set_freq", group="set_freq", exit_on_error=False, exclusive=True)
 
     async def on_checkbox_changed(self, event:widgets.Checkbox.Changed):
         # on check de quelle checkbox il s'agit
@@ -189,6 +225,29 @@ class Accueil(Screen):
                 self.app.notify("Échec de l'ajout aux contacts", title="Meshcore", severity="error", timeout=3)
             if etat in [etat.SUCCESS, etat.ERROR]:
                 liste_pending.disabled = False
+
+        elif tache.name == "set_name":
+            if etat == etat.SUCCESS:
+                self.app.notify("Le nom a été changé", title="Meshcore", severity="information", timeout=3)
+
+            elif etat == etat.ERROR:
+                log.log(f"erreur set_name : {tache.error}")
+                self.app.notify("Erreur lors du changement du nom", title="Meshcore", severity="error", timeout=3)
+
+            if etat in [etat.SUCCESS, etat.ERROR]:
+                self.query_one("#changer_nom_compagnon").disabled = False
+
+        elif tache.name == "set_freq":
+            if etat == etat.SUCCESS:
+                self.app.notify("La région a été changée", title="Meshcore", severity="information", timeout=3)
+
+            elif etat == etat.ERROR:
+                log.log(f"erreur set_freq : {tache.error}")
+                self.app.notify("Erreur lors du changement de la région", title="Meshcore", severity="error", timeout=3)
+                self.query_one("#radio_preset").value = widgets.Select.NULL
+
+            if etat in [etat.SUCCESS, etat.ERROR]:
+                self.query_one("#radio_preset").disabled = False
 
     def creer_item(self, public_key, infos) -> widgets.ListItem:
         roles = {"1": "compagnon", "2": "répéteur", "3": "room"}
@@ -374,9 +433,17 @@ class Accueil(Screen):
         new_pane = event.pane
         if new_pane.id == "tab_parametres":
             # on met à jour les valeurs
-            log.log("changement")
             with self.prevent(widgets.Checkbox.Changed):
                 self.query_one("#ajout_auto").value = meshcore_manager.get_current_manual_contacts_option()
+
+            self.query_one("#nom_compagnon").value = meshcore_manager.get_current_name()
+
+            with self.prevent(widgets.Select.Changed):
+                index_preset = meshcore_manager.get_current_preset_index()
+                if index_preset != -1:
+                    self.query_one("#radio_preset").value = index_preset
+                else:
+                    self.query_one("#radio_preset").value = widgets.Select.NULL
 
     def on_list_view_selected(self, event:widgets.ListView.Selected):
         list_view = event.list_view
@@ -488,6 +555,18 @@ class Accueil(Screen):
 
             # on push un modalscreen
             self.app.push_screen(CanalCreation(), self.canal_creation_ended)
+
+        elif bouton.id == "changer_nom_compagnon":
+            if bouton.disabled:
+                return
+            bouton.disabled = True
+            nouveau_nom = self.query_one("#nom_compagnon").value
+
+            # on lance le worker
+            async def commande():
+                return await meshcore_manager.set_name(nouveau_nom)
+
+            self.run_worker(work=commande, name="set_name", group="set_name", exit_on_error=False, exclusive=True)
 
     async def on_mount(self) -> None:
         for element in self.query(".erreur"):

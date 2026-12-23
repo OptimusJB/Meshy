@@ -1,4 +1,5 @@
-import time
+import json
+import math
 
 from meshcore import MeshCore, EventType
 from bleak import BleakScanner
@@ -26,6 +27,28 @@ class MeshcoreManager:
         self.handle_screen = None
         self.lastmod = 0
         self.radio_lock = asyncio.Lock()
+
+        # on charge le fichier config
+        fichier = open("services/config.json", "r", encoding="utf-8")
+        fichier_read = fichier.read()
+        fichier.close()
+        self.config = json.loads(fichier_read)
+
+        self.subscribe_contact = False
+        self.subscribe_contact_message = False
+        self.subscribe_canal_message = False
+        self.start_receive = False
+        self.subscribe_deco = False
+
+    def get_freq_presets(self):
+        return self.config["config"]["suggested_radio_settings"]["entries"]
+
+    def reset_subscribes(self):
+        self.subscribe_contact = False
+        self.subscribe_contact_message = False
+        self.subscribe_canal_message = False
+        self.start_receive = False
+        self.subscribe_deco = False
 
     async def commande(self, fonction):
         """
@@ -74,8 +97,11 @@ class MeshcoreManager:
 
         return canaux, max_canaux
 
-    async def get_contacts(self):
+    async def get_contacts(self, complet=False):
         log.log("lancement get_contacts")
+        if complet:
+            self.lastmod = 0
+
         resultat = await self.commande(lambda c: c.get_contacts(lastmod=self.lastmod))
         if resultat.type == EventType.ERROR:
             log.log("Erreur get_contacts : " + str(resultat.payload))
@@ -102,6 +128,15 @@ class MeshcoreManager:
             raise RuntimeError(str(resultat.payload))
         contacts = resultat.payload
         log.log("nom changé")
+        return
+
+    async def set_freq(self, frequency, spreading_factor, bandwidth, coding_rate):
+        log.log("lancement set_freq")
+        resultat = await self.commande(lambda c: c.set_radio(frequency, bandwidth, spreading_factor, coding_rate))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur set_freq : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+        log.log("fréquence changée")
         return
 
     async def supprimer_contact(self, public_key):
@@ -131,7 +166,7 @@ class MeshcoreManager:
         log.log("contact ajouté")
         return
 
-    async def creer_canal(self, nom:str, secret:str | None = None):
+    async def creer_canal(self, nom:str, secret:bytes | None = None):
         log.log("lancement creer_canal")
         resultat = await self.commande(lambda c: c.send_device_query())
         if resultat.type == EventType.ERROR:
@@ -160,7 +195,7 @@ class MeshcoreManager:
             if canal["channel_secret"] == secret or (len(canal["channel_name"]) > 0 and canal["channel_name"][0] == "#" and canal["channel_name"] == nom):
                 raise RuntimeError("Doublon")
 
-            if canal["channel_secret"] == secret_empty:
+            if canal["channel_secret"] == secret_empty and index_choisi == -1:
                 index_choisi = canal["channel_idx"]
 
         if index_choisi == -1:
@@ -246,6 +281,33 @@ class MeshcoreManager:
             return False
         return self.meshcore.self_info.get("manual_add_contacts")
 
+    def get_current_name(self):
+        if self.meshcore is None:
+            return False
+        return self.meshcore.self_info.get("name")
+
+    def get_current_freq(self):
+        if self.meshcore is None:
+            return {"frequency":None, "spreading_factor":None, "bandwidth":None, "coding_rate":None}
+        infos = self.meshcore.self_info
+        return {"frequency":infos["radio_freq"], "spreading_factor":infos["radio_sf"], "bandwidth":infos["radio_bw"], "coding_rate":infos["radio_cr"]}
+
+    def get_current_preset_index(self):
+        current_freq = self.get_current_freq()
+        if current_freq["frequency"] == None:
+            return -1
+
+        radio_presets = self.config["config"]["suggested_radio_settings"]["entries"]
+        for index_preset in range(len(radio_presets)):
+            preset = radio_presets[index_preset]
+
+            if (math.isclose(float(preset["frequency"]), current_freq["frequency"])
+            and math.isclose(int(preset["spreading_factor"]), current_freq["spreading_factor"])
+            and math.isclose(float(preset["bandwidth"]), current_freq["bandwidth"])
+            and math.isclose(int(preset["coding_rate"]), current_freq["coding_rate"])):
+                return index_preset
+        return -1
+
     async def scan_ble(self):
         log.log("Recherche d'appareils BLE...")
         try:
@@ -292,6 +354,8 @@ class MeshcoreManager:
             #log.log("contacts : " + str(contacts))
         except (ConnectionError, RuntimeError):
             log.log("Erreur lors de la récupération des contacts")
+            if self.handle_screen is None:
+                return
             self.handle_screen.app.notify(
                 "Une erreur est survenue lors de la récupération des contacts.",
                 title="Meshcore", severity="error", timeout=5)
@@ -349,26 +413,39 @@ class MeshcoreManager:
             return
         self.handle_screen.post_message(CanalMessage(event.payload))
 
-
     async def init_subscribers_contact(self):
-        # fonction qui crée tous les handlers d'évènements liés au meshcore*
         """
         await self.meshcore.ensure_contacts()   # premier chargement des contacts
         self.current_contacts = set(self.meshcore.contacts.keys())
         self.meshcore.auto_update_contacts = True   # activation de la mise à jour automatique des contacts
         self.new_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
         """
+        if self.subscribe_contact:
+            return
+        self.subscribe_contact = True
+
         self.subscribe_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
         self.subscribe_advertisement = self.meshcore.subscribe(EventType.ADVERTISEMENT, self.on_advertisement)
 
     async def init_subscribers_contact_message(self):
+        if self.subscribe_contact_message:
+            return
+        self.subscribe_contact_message = True
+
         self.subscribe_contact_message = self.meshcore.subscribe(EventType.CONTACT_MSG_RECV, self.on_contact_message)
         self.subscribe_ack = self.meshcore.subscribe(EventType.ACK, self.on_ack)
 
     async def init_subscribers_canal_message(self):
+        if self.subscribe_canal_message:
+            return
+        self.subscribe_canal_message = True
+
         self.subscribe_channel_message = self.meshcore.subscribe(EventType.CHANNEL_MSG_RECV, self.on_channel_message)
 
     async def start_receive_messages(self):
+        if self.start_receive:
+            return
+        self.start_receive = True
         await self.meshcore.start_auto_message_fetching()
 
     # TODO mettre un return None si déjà connecté (à faire après fonction déconnexion (qui doit mettre self.meshcore = None))
@@ -380,6 +457,8 @@ class MeshcoreManager:
                 self.pin_appareil = None
                 self.type_connexion = 1
                 self.lastmod = 0
+                self.reset_subscribes()
+                await self.init_subscribers_connexion()
         except Exception as e:
             log.log(f"{e}")
             raise
@@ -396,20 +475,33 @@ class MeshcoreManager:
                 self.pin_appareil = pin_appareil
                 self.type_connexion = 0
                 self.lastmod = 0
+                self.reset_subscribes()
+                await self.init_subscribers_connexion()
         except Exception as e:
             log.log(f"{e}")
             raise
         return self.meshcore
 
-    async def se_deconnecter(self) -> bool:
-        # renvoie False si déjà déconnecté
-        if self.meshcore is None or not self.meshcore.is_connected:
-            self.meshcore = None
-            return False
-        await self.meshcore.disconnect()
-        self.meshcore = None
-        log.log("compagnon déconnecté")
-        return True
+
+    async def init_subscribers_connexion(self):
+        if self.subscribe_deco:
+            return
+        self.subscribe_deco = True
+        self.subscribe_deconnexion = self.meshcore.subscribe(EventType.DISCONNECTED, self.on_deconnexion)
+
+    async def on_deconnexion(self, event):
+        if event.payload.get("reason") == "manual_disconnect":
+            return
+        mc, self.meshcore = self.meshcore, None
+        if self.handle_screen is not None:
+            app = self.handle_screen.app
+            await app.switch_mode("SelectionAppareil")
+            app.notify("Compagnon déconnecté", title="Meshcore", severity="error", timeout=3)
+
+    async def se_deconnecter(self):
+        mc, self.meshcore = self.meshcore, None
+        if mc is not None:
+            await mc.disconnect()
 
     def appairer_ble(self, adresse, pin):
         PROMPT = r"\[[^\]\r\n]+\][>#]"
