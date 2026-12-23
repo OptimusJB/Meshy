@@ -27,6 +27,8 @@ class DataBase:
             cursor.execute("CREATE TABLE Compagnons(id INTEGER, public_key TEXT, PRIMARY KEY(id AUTOINCREMENT))")
             cursor.execute("CREATE TABLE Contacts(id INTEGER, public_key TEXT, id_compagnon INTEGER, PRIMARY KEY(id AUTOINCREMENT), FOREIGN KEY(id_compagnon) REFERENCES Compagnons(id))")
             cursor.execute("CREATE TABLE Messages(id INTEGER, id_envoyeur INTEGER, id_receveur INTEGER, message TEXT, PRIMARY KEY (id AUTOINCREMENT), FOREIGN KEY (id_envoyeur) REFERENCES Contacts(id), FOREIGN KEY (id_receveur) REFERENCES Contacts(id))")
+            cursor.execute("CREATE TABLE Canaux(id INTEGER, secret TEXT, id_compagnon INTEGER, PRIMARY KEY(id AUTOINCREMENT), FOREIGN KEY(id_compagnon) REFERENCES Compagnons(id))")
+            cursor.execute("CREATE TABLE MessagesCanaux(id INTEGER, is_self INTEGER, id_canal INTEGER, message TEXT, PRIMARY KEY(id AUTOINCREMENT), FOREIGN KEY (id_canal) REFERENCES Canaux(id))")
             self.db.commit()
         self.db_opened = True
         return True
@@ -106,6 +108,35 @@ class DataBase:
         id_self = self.get_contact_id(compagnon_key, compagnon_key)
         cursor.execute("INSERT INTO Messages(id_envoyeur, id_receveur, message) VALUES (?, ?, ?)", (id_self, id_contact, message,))
         self.db.commit()
+
+    def auto_create_canal(self, compagnon_key:str, canal_secret:str):
+        if self.get_canal_id(compagnon_key, canal_secret) is None:
+            cursor = self.db.cursor()
+            self.auto_create_compagnon(compagnon_key)
+            compagnon_id = self.get_compagnon_id(compagnon_key)
+            cursor.execute("INSERT INTO Canaux(secret, id_compagnon) VALUES (?, ?)", (canal_secret, compagnon_id,))
+            self.db.commit()
+
+    def get_canal_id(self, compagnon_key:str, canal_secret:str):
+        cursor = self.db.cursor()
+        cursor.execute("SELECT Canaux.id FROM Canaux JOIN Compagnons ON Compagnons.id = Canaux.id_compagnon WHERE Compagnons.public_key = ? and Canaux.secret = ?", (compagnon_key, canal_secret))
+        resultat = cursor.fetchall()
+        if len(resultat) != 1:
+            return None
+        return resultat[0][0]
+
+    def add_canal_message(self, compagnon_key: str, canal_secret: str, message: str, is_self: bool):
+        self.auto_create_canal(compagnon_key, canal_secret)
+        id_canal = self.get_canal_id(compagnon_key, canal_secret)
+        cursor = self.db.cursor()
+        cursor.execute("INSERT INTO MessagesCanaux(id_canal, message, is_self) VALUES (?, ?, ?)", (id_canal, message, is_self,))
+        self.db.commit()
+
+    def get_messages_canaux(self, compagnon_key: str, canal_key:str) -> list:
+        # renvoie la liste de tous les messages échangés dans le canal
+        cursor = self.db.cursor()
+        cursor.execute("""SELECT message, is_self FROM MessagesCanaux JOIN Canaux ON Canaux.id = MessagesCanaux.id_canal JOIN Compagnons ON Compagnons.id = Canaux.id_compagnon WHERE Compagnons.public_key = ? AND Canaux.secret = ? ORDER BY MessagesCanaux.id ASC""", (compagnon_key, canal_key))
+        return cursor.fetchall()
 
 database = DataBase()
 database.try_open_db(DB_PATH)

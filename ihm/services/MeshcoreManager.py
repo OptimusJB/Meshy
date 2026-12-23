@@ -5,6 +5,8 @@ from bleak import BleakScanner
 import asyncio
 from Log import log
 import serial.tools.list_ports
+
+from messages.CanalMessage import CanalMessage
 from messages.ContactsMaj import ContactsMaj
 from messages.PendingMaj import PendingMaj
 from messages.ContactMessage import ContactMessage
@@ -12,6 +14,7 @@ from messages.Ack import Ack
 import pexpect
 
 MAX_TEXT_LEN = 160  # constante du firmware
+PUBLIC_CHANNEL_KEY = bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
 
 class MeshcoreManager:
     def __init__(self):
@@ -34,6 +37,42 @@ class MeshcoreManager:
                 raise ConnectionError("Meshcore not connected")
 
             return await fonction(self.meshcore.commands)
+
+    async def get_canaux(self):
+        log.log("lancement get_canaux")
+        resultat = await self.commande(lambda c: c.send_device_query())
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur get_canaux : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+
+        max_canaux = resultat.payload.get("max_channels")
+        if max_canaux is None:
+            log.log("Le nombre maximum de canaux est indisponible")
+            raise RuntimeError("nombre maximum de canaux indisponible")
+
+        canaux = {}
+        secret_empty = b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+
+        for index_canal in range(max_canaux):
+            resultat = await self.commande(lambda c: c.get_channel(index_canal))
+            if resultat.type == EventType.ERROR:
+                log.log("Erreur get_canaux : " + str(resultat.payload))
+                raise RuntimeError(str(resultat.payload))
+            #log.log(f"canal : {resultat}")
+            if resultat.type != EventType.CHANNEL_INFO:
+                continue
+
+            canal = resultat.payload
+            """
+            exemple :
+            'channel_idx': 0, 'channel_name': 'Public', 'channel_secret': b'\x8b3\x87\xe9\xc5\xcd\xeaj\xc9\xe5\xed\xba\xa1\x15\xcdr', 'channel_hash': '11'}
+            """
+            if canal["channel_secret"] == secret_empty:
+                continue
+            canal["channel_secret"] = canal["channel_secret"].hex()
+            canaux[canal["channel_idx"]] = canal
+
+        return canaux
 
     async def get_contacts(self):
         log.log("lancement get_contacts")
@@ -105,11 +144,23 @@ class MeshcoreManager:
         log.log(f"message envoyé : {resultat.payload["expected_ack"]}")
         return resultat.payload["expected_ack"].hex()   # .hex() obligatoire pour se baser sur le code de on_ack (déjà sous forme de string)
 
+    async def send_canal_message(self, full_infos, message):
+        log.log("lancement send_canal_message")
+        if self.trop_grand(message, self.limite_canal()):
+            log.log("message trop grand")
+            raise BufferError("Message trop grand")
+
+        resultat = await self.commande(lambda c: c.send_chan_msg(full_infos["channel_idx"], message))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur send_canal_message : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+
+        log.log("message envoyé")
 
     def limite_dm(self):
         return MAX_TEXT_LEN
 
-    def limite_canal(self, mc):
+    def limite_canal(self):
         nom = self.meshcore.self_info["name"]
         return MAX_TEXT_LEN - len(nom.encode("utf-8")) - 2
 
@@ -212,7 +263,20 @@ class MeshcoreManager:
         if code and self.handle_screen is not None:
             self.handle_screen.post_message(Ack(code))
 
-    async def init_subscribers(self):
+    async def on_channel_message(self, event):
+        log.log(f"channel_message")
+        index_channel = event.payload.get("channel_idx")  # la clé publique n'est pas entière
+        type_message = event.payload.get("txt_type")
+        if type_message not in [0, 2]:  # plain text = 0 et signed plain text = 2
+            # on ne fait rien, car on ne gère pas les messages de type cli
+            return
+
+        if self.handle_screen is None:
+            return
+        self.handle_screen.post_message(CanalMessage(event.payload))
+
+
+    async def init_subscribers_contact(self):
         # fonction qui crée tous les handlers d'évènements liés au meshcore*
         """
         await self.meshcore.ensure_contacts()   # premier chargement des contacts
@@ -222,8 +286,13 @@ class MeshcoreManager:
         """
         self.subscribe_contact = self.meshcore.subscribe(EventType.NEW_CONTACT, self.on_new_contact)
         self.subscribe_advertisement = self.meshcore.subscribe(EventType.ADVERTISEMENT, self.on_advertisement)
+
+    async def init_subscribers_contact_message(self):
         self.subscribe_contact_message = self.meshcore.subscribe(EventType.CONTACT_MSG_RECV, self.on_contact_message)
         self.subscribe_ack = self.meshcore.subscribe(EventType.ACK, self.on_ack)
+
+    async def init_subscribers_canal_message(self):
+        self.subscribe_channel_message = self.meshcore.subscribe(EventType.CHANNEL_MSG_RECV, self.on_channel_message)
 
     async def start_receive_messages(self):
         await self.meshcore.start_auto_message_fetching()
@@ -237,7 +306,6 @@ class MeshcoreManager:
                 self.pin_appareil = None
                 self.type_connexion = 1
                 self.lastmod = 0
-                await self.init_subscribers()
         except Exception as e:
             log.log(f"{e}")
             raise
@@ -254,7 +322,6 @@ class MeshcoreManager:
                 self.pin_appareil = pin_appareil
                 self.type_connexion = 0
                 self.lastmod = 0
-                await self.init_subscribers()
         except Exception as e:
             log.log(f"{e}")
             raise

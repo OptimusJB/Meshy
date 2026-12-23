@@ -5,11 +5,13 @@ import textual.app as app
 from textual.worker import Worker
 
 from messages.Ack import Ack
+from messages.CanalMessage import CanalMessage
 from messages.ContactMessage import ContactMessage
 from messages.ContactsMaj import ContactsMaj
 from messages.PendingMaj import PendingMaj
 from screens.MessagesView import MessagesView
 from widgets.CompagnonsView import CompagnonsView
+from widgets.CanauxView import CanauxView
 from Log import log
 from services.MeshcoreManager import meshcore_manager
 from services.DataBase import database
@@ -17,6 +19,7 @@ from services.DataBase import database
 class Accueil(Screen):
     def __init__(self):
         super().__init__()
+        self.chargement_contacts_canaux = 0
 
     def compose(self) -> app.ComposeResult:
         yield widgets.Header()
@@ -38,7 +41,13 @@ class Accueil(Screen):
                             yield CompagnonsView(id="liste_pending")
 
                 with widgets.TabPane("Canaux", id="tab_canaux"):
-                    yield widgets.Static("Canaux")
+                    with containers.Horizontal(id="erreur_canaux", classes="erreur"):
+                        texte = widgets.Static("Erreur lors de la récupération")
+                        texte.styles.width = "auto"
+                        yield texte
+                        yield widgets.Button("Réessayer", id="retry_canaux")
+
+                    yield CanauxView(id="liste_canaux")
 
                 with widgets.TabPane("Paramètres", id="tab_parametres"):
                     with containers.VerticalScroll():
@@ -96,6 +105,8 @@ class Accueil(Screen):
                     liste_contacts.append(widget_contact)
                     liste_contacts.liste_cles.append(public_key)
 
+                await meshcore_manager.init_subscribers_contact_message() # on lance la réception des messages de contact
+
             elif etat == etat.ERROR:
                 # on cache la liste et on affiche un un texte et un bouton à la place
                 liste_contacts.display = False
@@ -104,6 +115,36 @@ class Accueil(Screen):
 
             if etat in [etat.SUCCESS, etat.ERROR]:
                 liste_contacts.loading = False
+                self.chargement_contacts_canaux += 1
+                if self.chargement_contacts_canaux == 2:
+                    await meshcore_manager.start_receive_messages()
+
+        elif tache.name == "get_canaux":
+            liste_canaux = self.query_one("#liste_canaux")
+            if etat == etat.SUCCESS:
+                # on met les contacts dans la liste
+                canaux = tache.result
+                liste_canaux.clear()
+                liste_canaux.liste_cles.clear()
+
+                for index_canal, element in canaux.items():
+                    widget_contact = self.creer_item_canal(element)
+                    liste_canaux.append(widget_contact)
+                    liste_canaux.liste_cles.append(element["channel_secret"])
+
+                await meshcore_manager.init_subscribers_canal_message()  # on lance la réception des messages de contact
+
+            elif etat == etat.ERROR:
+                # on cache la liste et on affiche un un texte et un bouton à la place
+                liste_canaux.display = False
+                self.query_one("#erreur_canaux").display = True
+                log.log(f"erreur : {tache.error}")
+
+            if etat in [etat.SUCCESS, etat.ERROR]:
+                liste_canaux.loading = False
+                self.chargement_contacts_canaux += 1
+                if self.chargement_contacts_canaux == 2:
+                    await meshcore_manager.start_receive_messages()
 
         elif tache.name == "annonce":
             if etat == etat.SUCCESS:
@@ -156,6 +197,19 @@ class Accueil(Screen):
         item.full_infos = infos
         return item
 
+    def creer_item_canal(self, infos):
+        widget_secret = widgets.Static(infos["channel_secret"])
+        widget_secret.display = False
+        item = widgets.ListItem(widgets.Static(f"[bold]{infos['channel_name']}[/bold]"),
+                                widget_secret,
+                                widgets.Static())
+
+        item.channel_name = infos["channel_name"]
+        item.channel_secret = infos["channel_secret"]
+        item.channel_idx = infos["channel_idx"]
+        item.full_infos = infos
+        return item
+
     def charger_contacts(self) -> None:
         liste_contacts = self.query_one("#liste_contacts")
         if liste_contacts.loading:
@@ -165,6 +219,15 @@ class Accueil(Screen):
         liste_contacts.display = True
         self.query_one("#erreur_enregistres").display = False
         self.run_worker(work=meshcore_manager.get_contacts, name="get_contacts", group="get_contacts", exit_on_error=False, exclusive=True)
+
+    def charger_canaux(self) -> None:
+        liste_canaux = self.query_one("#liste_canaux")
+        if liste_canaux.loading:
+            return
+        liste_canaux.loading = True
+        liste_canaux.display = True
+        self.query_one("#erreur_canaux").display = False
+        self.run_worker(work=meshcore_manager.get_canaux, name="get_canaux", group="get_canaux", exit_on_error=False, exclusive=True)
 
     def charger_decouvertes(self) -> None:
         pass    # TODO à coder
@@ -252,7 +315,6 @@ class Accueil(Screen):
             self.app.notify(f"Nouveau contact : {nom_contact}", title="Contacts", severity="information", timeout=3)
 
     async def on_contact_message(self, event:ContactMessage):
-        log.log("truc")
         infos_message = event.infos
         infos_contacts = event.contact
         if len(infos_contacts) != 1:
@@ -270,6 +332,32 @@ class Accueil(Screen):
             self.app.screen.post_message(event)
         else:
             self.app.notify(infos_message["text"], title=infos_contact["adv_name"], severity="information", timeout=3)
+
+    async def on_canal_message(self, event:CanalMessage):
+        infos_message = event.infos
+
+        # on récupère le channel_secret lié à l'index
+        liste_canaux = self.query_one("#liste_canaux")
+        canal_secret = None
+        canal_nom = None
+        for element in liste_canaux.children:
+            if element.channel_idx == infos_message["channel_idx"]:
+                canal_secret = element.channel_secret
+                canal_nom = element.channel_name
+                break
+
+        if canal_secret is None:    # n'est pas censé arriver, cela voudrait dire soit que l'index a changé entre temps, soit que le canal n'était pas présent lors du chargement
+            self.app.notify("Un message canal a été reçu, mais impossible d'identifier le canal", title="Meshcore", severity="error", timeout=3)
+            log.log("Erreur on_channel_message : Un message canal a été reçu, mais impossible d'identifier le canal")
+            return
+
+        database.add_canal_message(meshcore_manager.meshcore.self_info["public_key"], canal_secret, infos_message["text"], False)
+
+        # on envoie l'event au MessagesView si c'est ouvert
+        if isinstance(self.app.screen, MessagesView) and self.app.screen.type == 1 and self.app.screen.infos["channel_secret"] == canal_secret:
+            self.app.screen.post_message(event)
+        else:
+            self.app.notify(infos_message["text"], title=canal_nom, severity="information", timeout=3)
 
     async def on_ack(self, event: Ack):
         if isinstance(self.app.screen, MessagesView):
@@ -315,11 +403,30 @@ class Accueil(Screen):
             messages_view = self.app.get_screen("MessagesView")
             messages_view.type = 0
             messages_view.infos = item.full_infos
-            self.app.push_screen("MessagesView", callback=self.messages_view_ended)
 
-    def messages_view_ended(self, result):
-        log.log("ended")
-        self.query_one("#liste_contacts").disabled = False
+            async def retour(result):
+                return self.messages_view_ended("#liste_contacts")
+
+            self.app.push_screen("MessagesView", callback=retour)
+
+        elif list_view.id == "liste_canaux":
+            if list_view.disabled:
+                return
+
+            list_view.disabled = True
+
+            # on met le MessagesView
+            messages_view = self.app.get_screen("MessagesView")
+            messages_view.type = 1
+            messages_view.infos = item.full_infos
+
+            async def retour(result):
+                return self.messages_view_ended("#liste_canaux")
+
+            self.app.push_screen("MessagesView", callback=retour)
+
+    def messages_view_ended(self, liste:str):
+        self.query_one(liste).disabled = False
 
     def on_button_pressed(self, event:widgets.Button.Pressed) -> None:
         bouton = event.button
@@ -349,11 +456,11 @@ class Accueil(Screen):
         # on met la référence de ce screen dans meshcore_manager pour recevoir les nouveaux contacts
         meshcore_manager.handle_screen = self
 
-        meshcore_manager.init_subscribers()
-        await meshcore_manager.start_receive_messages()
+        await meshcore_manager.init_subscribers_contact()
 
         # on lance le chargement des contacts et des paramètres
         self.charger_contacts()
+        self.charger_canaux()
 
     def on_unmount(self) -> None:
         # on enlève la référence de ce screen dans meshcore_manager
