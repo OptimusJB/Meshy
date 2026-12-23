@@ -9,6 +9,7 @@ from messages.CanalMessage import CanalMessage
 from messages.ContactMessage import ContactMessage
 from messages.ContactsMaj import ContactsMaj
 from messages.PendingMaj import PendingMaj
+from screens.CanalCreation import CanalCreation
 from screens.MessagesView import MessagesView
 from widgets.CompagnonsView import CompagnonsView
 from widgets.CanauxView import CanauxView
@@ -19,7 +20,8 @@ from services.DataBase import database
 class Accueil(Screen):
     def __init__(self):
         super().__init__()
-        self.chargement_contacts_canaux = 0
+        self.chargement_contacts = False
+        self.chargement_canaux = False
 
     def compose(self) -> app.ComposeResult:
         yield widgets.Header()
@@ -46,6 +48,8 @@ class Accueil(Screen):
                         texte.styles.width = "auto"
                         yield texte
                         yield widgets.Button("Réessayer", id="retry_canaux")
+
+                    yield widgets.Button("Nouveau canal", id="nouveau_canal")
 
                     yield CanauxView(id="liste_canaux")
 
@@ -115,21 +119,21 @@ class Accueil(Screen):
 
             if etat in [etat.SUCCESS, etat.ERROR]:
                 liste_contacts.loading = False
-                self.chargement_contacts_canaux += 1
-                if self.chargement_contacts_canaux == 2:
+                self.chargement_contacts = True
+                if self.chargement_contacts and self.chargement_canaux:
                     await meshcore_manager.start_receive_messages()
 
         elif tache.name == "get_canaux":
             liste_canaux = self.query_one("#liste_canaux")
             if etat == etat.SUCCESS:
                 # on met les contacts dans la liste
-                canaux = tache.result
+                canaux = tache.result[0]
                 liste_canaux.clear()
                 liste_canaux.liste_cles.clear()
 
                 for index_canal, element in canaux.items():
-                    widget_contact = self.creer_item_canal(element)
-                    liste_canaux.append(widget_contact)
+                    widget_canal = self.creer_item_canal(element)
+                    liste_canaux.append(widget_canal)
                     liste_canaux.liste_cles.append(element["channel_secret"])
 
                 await meshcore_manager.init_subscribers_canal_message()  # on lance la réception des messages de contact
@@ -142,8 +146,8 @@ class Accueil(Screen):
 
             if etat in [etat.SUCCESS, etat.ERROR]:
                 liste_canaux.loading = False
-                self.chargement_contacts_canaux += 1
-                if self.chargement_contacts_canaux == 2:
+                self.chargement_canaux = True
+                if self.chargement_canaux and self.chargement_contacts:
                     await meshcore_manager.start_receive_messages()
 
         elif tache.name == "annonce":
@@ -228,9 +232,6 @@ class Accueil(Screen):
         liste_canaux.display = True
         self.query_one("#erreur_canaux").display = False
         self.run_worker(work=meshcore_manager.get_canaux, name="get_canaux", group="get_canaux", exit_on_error=False, exclusive=True)
-
-    def charger_decouvertes(self) -> None:
-        pass    # TODO à coder
 
     async def on_pending_maj(self, event: PendingMaj):
         # fonction appelée par meshcore_manager quand de nouveaux pendings sont disponibles
@@ -428,12 +429,27 @@ class Accueil(Screen):
     def messages_view_ended(self, liste:str):
         self.query_one(liste).disabled = False
 
+    def canal_creation_ended(self, resultat):
+        if resultat == "charger_canaux":
+            self.charger_canaux()
+
+        elif resultat is not None:
+            canal = resultat[list(resultat.keys())[0]]
+
+            # on ajoute à la suite un nouveau canal
+            widget_canal = self.creer_item_canal(canal)
+            liste_canaux = self.query_one("#liste_canaux")
+            liste_canaux.append(widget_canal)
+            liste_canaux.liste_cles.append(canal["channel_secret"])
+
+        self.query_one("#nouveau_canal").disabled = False
+
     def on_button_pressed(self, event:widgets.Button.Pressed) -> None:
         bouton = event.button
         if bouton.id == "retry_enregistres":
             self.charger_contacts()
-        elif bouton.id == "retry_decouvertes":
-            self.charger_decouvertes()
+        elif bouton.id == "retry_canaux":
+            self.charger_canaux()
 
         elif bouton.id == "bouton_annonce":
             if bouton.disabled:
@@ -448,6 +464,14 @@ class Accueil(Screen):
                 await meshcore_manager.annoncer(est_tout_le_monde)
 
             self.run_worker(work=annoncer, name="annonce", group="annonce", exit_on_error=False, exclusive=True)
+
+        elif bouton.id == "nouveau_canal":
+            if bouton.disabled:
+                return
+            bouton.disabled = True
+
+            # on push un modalscreen
+            self.app.push_screen(CanalCreation(), self.canal_creation_ended)
 
     async def on_mount(self) -> None:
         for element in self.query(".erreur"):

@@ -25,17 +25,20 @@ class CanauxView(ListView):
 
     async def supprimer_element(self, index):
         # fonction qui supprime l'élément et sa public_key associée
-        self.liste_cles.remove(self.children[index].public_key)
+        self.liste_cles.remove(self.children[index].channel_secret)
         await self.pop(index)
 
     async def on_worker_state_changed(self, event: Worker.StateChanged):
         tache = event.worker
-        if tache.name == "supprimer_contact":
+        if tache.name == "supprimer_canal":
             if event.state == event.state.SUCCESS:
                 await self.supprimer_element(self.index)
 
             elif event.state == event.state.ERROR:
-                self.app.notify("Échec de la suppression du contact", title="Meshcore", severity="error", timeout=3)
+                if type(tache.error) == ValueError:
+                    self.app.notify("Vous ne pouvez pas supprimer ce canal", title="Meshcore", severity="error", timeout=3)
+                else:
+                    self.app.notify("Échec de la suppression du canal", title="Meshcore", severity="error", timeout=3)
 
             if event.state in [event.state.SUCCESS, event.state.ERROR]:
                 self.disabled = False
@@ -45,21 +48,15 @@ class CanauxView(ListView):
             self.disabled = False
             return
 
-        if self.id == "liste_contacts":
-            # Il s'agit de la liste de contacts (et non de découvertes)
-            # on récupère la clé publique de l'élément sélectionné
-            public_key = self.highlighted_child.public_key
+        # Il s'agit de la liste de contacts (et non de découvertes)
+        # on récupère l'index du canal sélectionné
+        index_canal = self.highlighted_child.channel_idx
 
-            async def suppression():
-                return await meshcore_manager.supprimer_contact(public_key)
+        async def suppression():
+            return await meshcore_manager.supprimer_canal(index_canal)
 
-            # on lance la suppression
-            self.run_worker(work=suppression, name="supprimer_contact", group="supprimer_contact", exit_on_error=False, exclusive=True)
-
-        elif self.id == "liste_pending":
-            # Il s'agit de la liste des pending
-            await self.supprimer_element(self.index)
-            self.disabled = False
+        # on lance la suppression
+        self.run_worker(work=suppression, name="supprimer_canal", group="supprimer_canal", exit_on_error=False, exclusive=True)
 
     def action_toggle_secret(self):
         item = self.highlighted_child

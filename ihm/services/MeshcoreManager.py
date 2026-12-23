@@ -72,7 +72,7 @@ class MeshcoreManager:
             canal["channel_secret"] = canal["channel_secret"].hex()
             canaux[canal["channel_idx"]] = canal
 
-        return canaux
+        return canaux, max_canaux
 
     async def get_contacts(self):
         log.log("lancement get_contacts")
@@ -129,6 +129,72 @@ class MeshcoreManager:
             log.log("Erreur add_contact : " + str(resultat.payload))
             raise RuntimeError(str(resultat.payload))
         log.log("contact ajouté")
+        return
+
+    async def creer_canal(self, nom:str, secret:str | None = None):
+        log.log("lancement creer_canal")
+        resultat = await self.commande(lambda c: c.send_device_query())
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur get_canaux : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+
+        max_canaux = resultat.payload.get("max_channels")
+        if max_canaux is None:
+            log.log("Le nombre maximum de canaux est indisponible")
+            raise RuntimeError("nombre maximum de canaux indisponible")
+
+        secret_empty = b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+
+        for index_canal in range(max_canaux):
+            resultat = await self.commande(lambda c: c.get_channel(index_canal))
+            if resultat.type == EventType.ERROR:
+                log.log("Erreur creer_canal: " + str(resultat.payload))
+                raise RuntimeError(str(resultat.payload))
+
+            if resultat.type != EventType.CHANNEL_INFO:
+                continue
+
+            canal = resultat.payload
+            if canal["channel_secret"] == secret_empty:
+                index_choisi = canal["channel_idx"]
+                resultat = await self.commande(lambda c: c.set_channel(index_choisi, nom, secret))
+                if resultat.type == EventType.ERROR:
+                    log.log("Erreur get_canaux : " + str(resultat.payload))
+                    raise RuntimeError(str(resultat.payload))
+
+                log.log("canal ajouté")
+
+                # on refait une requête pour récupérer les infos (surtout le secret dans le cas d'un canal hashtag
+                resultat = await self.commande(lambda c: c.get_channel(index_canal))
+                if resultat.type == EventType.ERROR:
+                    log.log("Erreur creer_canal: " + str(resultat.payload))
+                    raise ValueError(str(resultat.payload))
+
+                if resultat.type != EventType.CHANNEL_INFO:
+                    continue
+
+                canal = resultat.payload
+                nom = canal["channel_name"]
+                secret = canal["channel_secret"]
+                return {index_choisi: {"channel_idx": index_choisi, "channel_name": nom, "channel_secret": secret.hex()}}
+
+        log.log("creer_canal : pas assez de place pour créer le canal")
+        raise MemoryError("Pas assez de place")
+
+    async def supprimer_canal(self, index_canal):
+        log.log("lancement supprimer_canal")
+
+        # on vérifie d'abord qu'on ne modifie pas public
+        if index_canal == 0:
+            raise ValueError("Tentative de suppression de Public")
+
+        secret_empty = b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+        resultat = await self.commande(lambda c: c.set_channel(index_canal, "", secret_empty))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur supprimer_canal : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
+
+        log.log("canal supprimé")
         return
 
     async def send_contact_message(self, contact_full_infos, message):
