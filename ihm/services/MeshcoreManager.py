@@ -144,6 +144,7 @@ class MeshcoreManager:
             raise RuntimeError("nombre maximum de canaux indisponible")
 
         secret_empty = b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+        index_choisi = -1
 
         for index_canal in range(max_canaux):
             resultat = await self.commande(lambda c: c.get_channel(index_canal))
@@ -155,31 +156,38 @@ class MeshcoreManager:
                 continue
 
             canal = resultat.payload
+            # on vérifie les doublons
+            if canal["channel_secret"] == secret or (len(canal["channel_name"]) > 0 and canal["channel_name"][0] == "#" and canal["channel_name"] == nom):
+                raise RuntimeError("Doublon")
+
             if canal["channel_secret"] == secret_empty:
                 index_choisi = canal["channel_idx"]
-                resultat = await self.commande(lambda c: c.set_channel(index_choisi, nom, secret))
-                if resultat.type == EventType.ERROR:
-                    log.log("Erreur get_canaux : " + str(resultat.payload))
-                    raise RuntimeError(str(resultat.payload))
 
-                log.log("canal ajouté")
+        if index_choisi == -1:
+            log.log("creer_canal : pas assez de place pour créer le canal")
+            raise MemoryError("Pas assez de place")
 
-                # on refait une requête pour récupérer les infos (surtout le secret dans le cas d'un canal hashtag
-                resultat = await self.commande(lambda c: c.get_channel(index_canal))
-                if resultat.type == EventType.ERROR:
-                    log.log("Erreur creer_canal: " + str(resultat.payload))
-                    raise ValueError(str(resultat.payload))
+        resultat = await self.commande(lambda c: c.set_channel(index_choisi, nom, secret))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur get_canaux : " + str(resultat.payload))
+            raise RuntimeError(str(resultat.payload))
 
-                if resultat.type != EventType.CHANNEL_INFO:
-                    continue
+        log.log("canal ajouté")
 
-                canal = resultat.payload
-                nom = canal["channel_name"]
-                secret = canal["channel_secret"]
-                return {index_choisi: {"channel_idx": index_choisi, "channel_name": nom, "channel_secret": secret.hex()}}
+        # on refait une requête pour récupérer les infos (surtout le secret dans le cas d'un canal hashtag
+        resultat = await self.commande(lambda c: c.get_channel(index_choisi))
+        if resultat.type == EventType.ERROR:
+            log.log("Erreur creer_canal: " + str(resultat.payload))
+            raise ValueError(str(resultat.payload))
 
-        log.log("creer_canal : pas assez de place pour créer le canal")
-        raise MemoryError("Pas assez de place")
+        if resultat.type != EventType.CHANNEL_INFO:
+            raise RuntimeError(str(resultat.payload))
+
+        canal = resultat.payload
+        nom = canal["channel_name"]
+        secret = canal["channel_secret"]
+        return {index_choisi: {"channel_idx": index_choisi, "channel_name": nom, "channel_secret": secret.hex()}}
+
 
     async def supprimer_canal(self, index_canal):
         log.log("lancement supprimer_canal")

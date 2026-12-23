@@ -1,3 +1,5 @@
+from pyexpat import ErrorString
+
 from textual.screen import ModalScreen
 import textual.widgets as widgets
 import textual.containers as containers
@@ -59,8 +61,11 @@ class CanalCreation(ModalScreen):
                     log.log("Erreur creer_canal : les infos du nouveau canal n'ont pas pu être récupérés (ou alors il s'agit d'autre chose qui a déclenché le ValueError)")
                     self.dismiss("charger_canaux")
                 else:
-                    log.log(f"Erreur : {tache.error}")
-                    self.app.notify("Une erreur est survenue lors de la création", title="Meshcore", severity="error", timeout=3)
+                    if str(tache.error) == "Doublon":
+                        self.app.notify("Un canal avec cette clé secrète existe déjà", title="Meshcore", severity="error", timeout=3)
+                    else:
+                        log.log(f"Erreur : {tache.error}")
+                        self.app.notify("Une erreur est survenue lors de la création", title="Meshcore", severity="error", timeout=3)
 
             if event.state in [event.state.SUCCESS, event.state.ERROR]:
                 self.query_one("#bouton_creer_canal").disabled = False
@@ -96,7 +101,13 @@ class CanalCreation(ModalScreen):
             elif type_choisi == "rejoindre_prive":
                 nom = self.query_one("#rejoindre_prive").children[0].value
                 cle_hex = self.query_one("#rejoindre_prive").children[1].value
-                cle = bytes.fromhex(cle_hex)
+
+                try:
+                    cle = bytes.fromhex(cle_hex)
+                except:
+                    self.app.notify("Un problème est survenu lors du traitement de la clé", title="Meshcore", severity="error", timeout=3)
+                    event.button.disabled = False
+                    return
 
                 if nom == "":
                     self.app.notify("Le nom ne doit pas être vide", title="Meshcore", severity="error", timeout=3)
